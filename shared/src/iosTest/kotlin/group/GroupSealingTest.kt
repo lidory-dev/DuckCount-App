@@ -3,7 +3,7 @@ package group
 import app.lidory.duckcount.GroupLimits
 import database.data.remote.EncryptedFieldDto
 import database.domain.CurrencyCatalog
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import vault.sealBound
 import kotlin.io.encoding.Base64
 import kotlin.test.Test

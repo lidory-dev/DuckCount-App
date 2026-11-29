@@ -10,8 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import message.ResendScheduler
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

@@ -29,9 +29,9 @@ import uniffi.lib_duckcount.GroupExpenseBeneficiary
 import uniffi.lib_duckcount.GroupExpenseDeletion
 import uniffi.lib_duckcount.GroupExpenseVersion
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
 import uniffi.lib_duckcount.verifyGroupExpense
 import uniffi.lib_duckcount.verifyGroupExpenseDeletion
+import uniffi.lidory_crypto_core.MlsException
 import util.NetworkError
 import util.Result
 import vault.paddedTo

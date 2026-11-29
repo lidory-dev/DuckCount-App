@@ -11,7 +11,7 @@ import mls.deleteGroupOf
 import mls.deleteGroupQuietly
 import push.WakeList
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.MlsException
 import util.EmptyResult
 import util.NetworkError
 import util.Result

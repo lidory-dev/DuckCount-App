@@ -19,9 +19,9 @@ import mls.updateIn
 import networking.pageOf
 import networking.readWholeListing
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.MlsException
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

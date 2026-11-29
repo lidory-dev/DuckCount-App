@@ -16,11 +16,11 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
 import uniffi.lib_duckcount.OneTimeExpenseBeneficiary
 import uniffi.lib_duckcount.OneTimeExpenseManifest
 import uniffi.lib_duckcount.SealedValue
 import uniffi.lib_duckcount.verifyOneTimeExpense
+import uniffi.lidory_crypto_core.MlsException
 import vault.paddedTo
 import vault.sealBound
 import vault.unsealBound

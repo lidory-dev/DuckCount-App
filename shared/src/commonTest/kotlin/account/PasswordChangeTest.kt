@@ -9,11 +9,11 @@ import database.data.remote.StartPasswordChangeRequestBody
 import database.data.remote.StartPasswordChangeResponse
 import kotlinx.coroutines.runBlocking
 import networking.TokenResponse
-import uniffi.lib_duckcount.AuthenticationException
-import uniffi.lib_duckcount.EncryptedField
-import uniffi.lib_duckcount.LoginFinishResult
 import uniffi.lib_duckcount.LoginInterface
-import uniffi.lib_duckcount.PasswordChangeStartResult
+import uniffi.lidory_crypto_core.AuthenticationException
+import uniffi.lidory_crypto_core.EncryptedField
+import uniffi.lidory_crypto_core.LoginFinishResult
+import uniffi.lidory_crypto_core.PasswordChangeStartResult
 import util.EmptyResult
 import util.NetworkError
 import util.Result

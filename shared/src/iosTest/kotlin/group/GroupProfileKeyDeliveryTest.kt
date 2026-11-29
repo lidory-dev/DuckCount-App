@@ -7,10 +7,10 @@ import message.ResendsBooked
 import mls.InMemoryMlsStore
 import mls.inviteeKeyPackage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.ProcessedMessage
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.ProcessedMessage
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import vault.InMemoryProfileKeyVault

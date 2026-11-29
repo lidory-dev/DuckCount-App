@@ -18,7 +18,7 @@ import mls.rejoinGroupInfoIn
 import mls.rejoinGroupOf
 import mls.rosterOf
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsNamespace
+import uniffi.lidory_crypto_core.MlsNamespace
 import util.EmptyResult
 import util.NetworkError
 import util.Result

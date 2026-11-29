@@ -11,8 +11,8 @@ import profile.InMemoryProfileStore
 import profile.ProfileError
 import profile.ProfileRepository
 import profile.UsersWritten
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import vault.InMemoryMemberProfileVault

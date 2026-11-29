@@ -3,9 +3,9 @@ package app.lidory.duckcount
 import uniffi.lib_duckcount.UsernameException
 import uniffi.lib_duckcount.hashDiscoveryUsername
 import uniffi.lib_duckcount.hashLoginUsername as hashLoginUsernameUniffi
-import uniffi.lib_duckcount.normalizeUsername as normalizeUsernameUniffi
 import uniffi.lib_duckcount.usernameMaximumLength as usernameMaximumLengthUniffi
 import uniffi.lib_duckcount.validateUsername as validateUsernameUniffi
+import uniffi.lidory_crypto_core.normalizeUsername as normalizeUsernameUniffi
 
 /**
  * Checks a username the way the Rust library does, and returns why it is invalid,

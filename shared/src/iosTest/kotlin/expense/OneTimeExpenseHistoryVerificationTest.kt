@@ -15,7 +15,7 @@ import uniffi.lib_duckcount.MlsClient
 import uniffi.lib_duckcount.OneTimeExpenseBeneficiary
 import uniffi.lib_duckcount.OneTimeExpenseManifest
 import uniffi.lib_duckcount.SealedValue
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import vault.sealBound
 import kotlin.io.encoding.Base64
 import kotlin.test.Test

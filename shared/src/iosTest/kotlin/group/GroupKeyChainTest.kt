@@ -4,7 +4,7 @@ import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupKeyEntity
 import database.domain.CurrencyCatalog
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import kotlin.test.Test

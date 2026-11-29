@@ -12,7 +12,7 @@ import mls.readApplicationMessage
 import networking.pageOf
 import networking.readWholeListing
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import util.map

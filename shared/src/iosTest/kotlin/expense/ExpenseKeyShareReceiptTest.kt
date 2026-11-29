@@ -1,8 +1,8 @@
 package expense
 
 import uniffi.lib_duckcount.OneTimeExpenseId
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.newOneTimeExpenseId
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

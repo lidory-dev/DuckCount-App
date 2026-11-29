@@ -13,9 +13,9 @@ import mls.holdsGroup
 import mls.isRetryable
 import mls.pinnedSignatureKeyFor
 import mls.withPeerLock
-import uniffi.lib_duckcount.InviteeKeyPackage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.InviteeKeyPackage
+import uniffi.lidory_crypto_core.MlsException
 import util.NetworkError
 import util.Result
 import util.nowEpochMilliseconds

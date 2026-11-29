@@ -3,7 +3,7 @@ package group
 import database.data.local.entity.GroupKeyEntity
 import database.data.remote.EncryptedFieldDto
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

@@ -11,8 +11,8 @@ import kotlinx.coroutines.withContext
 import networking.DuckCountClient
 import networking.DuckCountRoutes
 import networking.TokenResponse
-import uniffi.lib_duckcount.AuthenticationException
-import uniffi.lib_duckcount.Registration
+import uniffi.lidory_crypto_core.AuthenticationException
+import uniffi.lidory_crypto_core.Registration
 import util.NetworkError
 import util.Result
 

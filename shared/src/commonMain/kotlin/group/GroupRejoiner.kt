@@ -17,9 +17,9 @@ import mls.isRetryable
 import mls.rejoinGroupInfoIn
 import mls.rejoinGroupOf
 import mls.rosterOf
-import uniffi.lib_duckcount.GroupRejoin
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.GroupRejoin
+import uniffi.lidory_crypto_core.MlsException
 import util.EmptyResult
 import util.NetworkError
 import util.Result

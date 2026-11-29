@@ -11,8 +11,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import push.WakeList
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
-import uniffi.lib_duckcount.MlsStore
+import uniffi.lidory_crypto_core.MlsException
+import uniffi.lidory_crypto_core.MlsStore
 import util.EmptyResult
 import util.Result
 import vault.VaultRepository

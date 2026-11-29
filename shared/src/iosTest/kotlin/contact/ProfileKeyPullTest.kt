@@ -9,8 +9,8 @@ import database.data.remote.MessageLimitScope
 import kotlinx.coroutines.runBlocking
 import message.DirectSendError
 import message.ResendsBooked
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

@@ -17,10 +17,10 @@ import kotlinx.coroutines.withContext
 import networking.DuckCountClient
 import networking.HaveIBeenPwnedClient
 import networking.TokenResponse
-import uniffi.lib_duckcount.AuthenticationException
 import uniffi.lib_duckcount.Login
 import uniffi.lib_duckcount.LoginInterface
-import uniffi.lib_duckcount.PasswordChangeStartResult
+import uniffi.lidory_crypto_core.AuthenticationException
+import uniffi.lidory_crypto_core.PasswordChangeStartResult
 import util.EmptyResult
 import util.NetworkError
 import util.Result

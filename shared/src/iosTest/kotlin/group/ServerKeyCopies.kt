@@ -2,7 +2,7 @@ package group
 
 import database.data.local.entity.GroupEntity
 import database.data.remote.EncryptedFieldDto
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

@@ -4,7 +4,7 @@ import database.data.local.entity.GroupEntity
 import database.data.remote.EncryptedFieldDto
 import database.domain.CurrencyCatalog
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import vault.VaultError

@@ -42,6 +42,8 @@ cd ~/build/app
 rm -rf lib-duckcount
 git clone --quiet /source/lib-duckcount lib-duckcount
 git -C lib-duckcount checkout --quiet "$(git rev-parse HEAD:lib-duckcount)"
+git clone --quiet /source/lib-duckcount/lidory-crypto-core lib-duckcount/lidory-crypto-core
+git -C lib-duckcount/lidory-crypto-core checkout --quiet "$(git -C lib-duckcount rev-parse HEAD:lidory-crypto-core)"
 
 # What the recipe's prebuild and gradle fields ask for.
 (cd lib-duckcount && rustup show active-toolchain)

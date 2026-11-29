@@ -9,7 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.MlsException
 import util.EmptyResult
 import util.Result
 import util.nowEpochMilliseconds

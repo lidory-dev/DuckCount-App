@@ -4,8 +4,8 @@ import database.data.local.entity.GroupEntity
 import mls.pinnedSignatureKeyFor
 import uniffi.lib_duckcount.GroupInformation
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
 import uniffi.lib_duckcount.verifyGroupInformation
+import uniffi.lidory_crypto_core.MlsException
 
 /** The revision a group is created at, see [GroupVersion]. Each edit of its creator's adds one, see [GroupEditor]. */
 internal const val FIRST_GROUP_REVISION = 1L

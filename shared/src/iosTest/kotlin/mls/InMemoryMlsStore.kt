@@ -1,8 +1,8 @@
 package mls
 
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.MlsStore
-import uniffi.lib_duckcount.MlsStoreException
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.MlsStore
+import uniffi.lidory_crypto_core.MlsStoreException
 import kotlin.io.encoding.Base64
 
 /** Holds an MLS client's state for the length of a test. */

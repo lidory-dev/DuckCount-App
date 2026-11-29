@@ -14,7 +14,7 @@ import database.data.remote.ExpenseDto
 import mls.MlsIdentityRepository
 import mls.pinnedSignatureKeyFor
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.MlsException
 import util.Result
 import vault.VaultEntryKey
 import vault.VaultError

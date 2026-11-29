@@ -19,9 +19,9 @@ import profile.InMemoryProfileStore
 import profile.ProfileRepository
 import profile.UsersWritten
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.ProcessedMessage
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.ProcessedMessage
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.Result
 import vault.InMemoryMemberProfileVault
 import vault.InMemoryProfileKeyVault

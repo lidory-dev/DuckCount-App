@@ -7,9 +7,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import mls.ConsumeKeyPackageDto
 import mls.pinnedSignatureKeyFor
-import uniffi.lib_duckcount.InviteeKeyPackage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
+import uniffi.lidory_crypto_core.InviteeKeyPackage
+import uniffi.lidory_crypto_core.MlsException
 import util.NetworkError
 import util.Result
 import kotlin.io.encoding.Base64

@@ -5,18 +5,18 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.lib_duckcount.AddMembersOutput
 import uniffi.lib_duckcount.CommitPolicy
-import uniffi.lib_duckcount.GroupCreation
-import uniffi.lib_duckcount.GroupRejoin
-import uniffi.lib_duckcount.InviteeKeyPackage
-import uniffi.lib_duckcount.MemberInfo
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
 import uniffi.lib_duckcount.MlsGroup
-import uniffi.lib_duckcount.ProcessedMessage
-import uniffi.lib_duckcount.VouchedMember
 import uniffi.lib_duckcount.WelcomeInspection
+import uniffi.lidory_crypto_core.AddMembersOutput
+import uniffi.lidory_crypto_core.GroupCreation
+import uniffi.lidory_crypto_core.GroupRejoin
+import uniffi.lidory_crypto_core.InviteeKeyPackage
+import uniffi.lidory_crypto_core.MemberInfo
+import uniffi.lidory_crypto_core.MlsException
+import uniffi.lidory_crypto_core.ProcessedMessage
+import uniffi.lidory_crypto_core.VouchedMember
 import kotlin.io.encoding.Base64
 
 /** What reading an application message out of a group came to. */

@@ -17,8 +17,8 @@ import mls.inviteeKeyPackage
 import mls.removeMembersFrom
 import mls.updateIn
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import kotlin.io.encoding.Base64

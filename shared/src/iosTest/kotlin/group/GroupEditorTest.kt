@@ -6,7 +6,7 @@ import kotlinx.coroutines.runBlocking
 import mls.InMemoryMlsStore
 import mls.MlsIdentityError
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
 import kotlin.test.Test

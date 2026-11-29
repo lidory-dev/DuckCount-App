@@ -43,9 +43,9 @@ import org.json.JSONException
 import org.json.JSONObject
 import profile.ProfileError
 import profile.ProfileRepository
-import uniffi.lib_duckcount.AuthenticationException
-import uniffi.lib_duckcount.EncryptedField
 import uniffi.lib_duckcount.Login
+import uniffi.lidory_crypto_core.AuthenticationException
+import uniffi.lidory_crypto_core.EncryptedField
 import util.NetworkError
 import util.Result
 import util.onError

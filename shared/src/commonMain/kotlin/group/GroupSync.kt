@@ -34,11 +34,11 @@ import mls.processGroupMessageIn
 import mls.rosterOf
 import push.WakeList
 import uniffi.lib_duckcount.CommitPolicy
-import uniffi.lib_duckcount.MemberInfo
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
-import uniffi.lib_duckcount.ProcessedMessage
 import uniffi.lib_duckcount.WelcomeInspection
+import uniffi.lidory_crypto_core.MemberInfo
+import uniffi.lidory_crypto_core.MlsException
+import uniffi.lidory_crypto_core.ProcessedMessage
 import util.EmptyResult
 import util.NetworkError
 import util.Result

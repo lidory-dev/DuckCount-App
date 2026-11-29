@@ -8,11 +8,11 @@ import expense.ExpenseKey
 import expense.ExpenseKeyShare
 import expense.recordsFrom
 import mls.InMemoryMlsStore
-import uniffi.lib_duckcount.ApplicationMessage
-import uniffi.lib_duckcount.InviteeKeyPackage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.newOneTimeExpenseId
+import uniffi.lidory_crypto_core.ApplicationMessage
+import uniffi.lidory_crypto_core.InviteeKeyPackage
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

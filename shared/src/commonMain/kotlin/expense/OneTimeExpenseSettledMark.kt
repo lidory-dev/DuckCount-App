@@ -7,9 +7,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsException
 import uniffi.lib_duckcount.OneTimeExpenseSettledMark
 import uniffi.lib_duckcount.verifyOneTimeExpenseSettledMark
+import uniffi.lidory_crypto_core.MlsException
 import vault.sealBound
 import vault.unsealBound
 import kotlin.io.encoding.Base64

@@ -7,7 +7,7 @@ import message.ResendsBooked
 import mls.InMemoryMlsStore
 import mls.inviteeKeyPackage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.Result
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -35,7 +35,7 @@ sealed interface GroupSyncError : Error {
 
     /**
      * A Commit from the creator of a group seats a member under an identity other than the one
-     * this device pinned for them, see [uniffi.lib_duckcount.MlsException.IdentityKeyMismatch]. It
+     * this device pinned for them, see [uniffi.lidory_crypto_core.MlsException.IdentityKeyMismatch]. It
      * is left waiting, and the group can go no further than the epoch before it, every later
      * message waiting behind it, until which identity is theirs is settled.
      *

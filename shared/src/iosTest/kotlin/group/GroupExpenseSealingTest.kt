@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import mls.InMemoryMlsStore
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.Result
 import vault.paddedTo
 import vault.sealBound

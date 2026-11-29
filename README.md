@@ -69,7 +69,7 @@ Encryption hides what you write, not everything about how you use the app. The s
 
 ### Getting the code
 
-The Rust library is a git submodule, fetched from the same place as this repository:
+The Rust library is a git submodule, and lidory-crypto-core a submodule of it, both fetched from the same place as this repository:
 
 ```bash
 git clone https://github.com/lidory-dev/DuckCount-App.git

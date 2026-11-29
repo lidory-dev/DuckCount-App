@@ -3,8 +3,8 @@ package profile
 import app.lidory.duckcount.ProfileLimits
 import database.data.remote.EncryptedFieldDto
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.Result
 import vault.InMemoryProfileKeyVault
 import vault.sealBound

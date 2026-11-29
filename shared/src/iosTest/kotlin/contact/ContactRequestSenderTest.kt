@@ -15,8 +15,8 @@ import mls.holdsGroup
 import mls.inviteeKeyPackage
 import mls.readApplicationMessage
 import uniffi.lib_duckcount.MlsClient
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result

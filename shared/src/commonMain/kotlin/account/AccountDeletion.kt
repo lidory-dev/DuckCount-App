@@ -17,9 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import networking.DuckCountClient
-import uniffi.lib_duckcount.AuthenticationException
 import uniffi.lib_duckcount.ReAuth
 import uniffi.lib_duckcount.ReAuthInterface
+import uniffi.lidory_crypto_core.AuthenticationException
 import util.EmptyResult
 import util.NetworkError
 import util.Result

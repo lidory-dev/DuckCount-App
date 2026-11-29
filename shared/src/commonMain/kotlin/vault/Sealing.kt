@@ -1,12 +1,12 @@
 package vault
 
 import database.data.remote.EncryptedFieldDto
-import uniffi.lib_duckcount.EncryptedField
-import uniffi.lib_duckcount.EncryptionException
-import uniffi.lib_duckcount.decryptUsingSymmetricKey
-import uniffi.lib_duckcount.decryptUsingSymmetricKeyWithAssociatedData
-import uniffi.lib_duckcount.encryptUsingSymmetricKey
-import uniffi.lib_duckcount.encryptUsingSymmetricKeyWithAssociatedData
+import uniffi.lidory_crypto_core.EncryptedField
+import uniffi.lidory_crypto_core.EncryptionException
+import uniffi.lidory_crypto_core.decryptUsingSymmetricKey
+import uniffi.lidory_crypto_core.decryptUsingSymmetricKeyWithAssociatedData
+import uniffi.lidory_crypto_core.encryptUsingSymmetricKey
+import uniffi.lidory_crypto_core.encryptUsingSymmetricKeyWithAssociatedData
 import kotlin.io.encoding.Base64
 
 /**

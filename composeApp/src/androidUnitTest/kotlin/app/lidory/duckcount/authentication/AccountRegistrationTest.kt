@@ -16,7 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import networking.Client
 import networking.TokenResponse
-import uniffi.lib_duckcount.AuthenticationException
+import uniffi.lidory_crypto_core.AuthenticationException
 import util.NetworkError
 import util.Result
 import kotlin.test.Test

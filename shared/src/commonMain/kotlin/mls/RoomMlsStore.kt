@@ -3,9 +3,9 @@ package mls
 import database.data.local.dao.MlsRecordDao
 import database.data.local.entity.MlsRecordEntity
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.MlsNamespace
-import uniffi.lib_duckcount.MlsStore
-import uniffi.lib_duckcount.MlsStoreException
+import uniffi.lidory_crypto_core.MlsNamespace
+import uniffi.lidory_crypto_core.MlsStore
+import uniffi.lidory_crypto_core.MlsStoreException
 
 /**
  * The storage `lib-duckcount` keeps its MLS state in: the local database, one row per

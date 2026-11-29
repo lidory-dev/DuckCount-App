@@ -9,8 +9,8 @@ import database.data.remote.MessageLimitScope
 import database.data.remote.StartAccountDeletionRequestBody
 import database.data.remote.StartAccountDeletionResponse
 import kotlinx.coroutines.runBlocking
-import uniffi.lib_duckcount.AuthenticationException
 import uniffi.lib_duckcount.ReAuthInterface
+import uniffi.lidory_crypto_core.AuthenticationException
 import util.EmptyResult
 import util.NetworkError
 import util.Result

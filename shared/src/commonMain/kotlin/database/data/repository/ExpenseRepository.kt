@@ -50,8 +50,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.datetime.TimeZone
 import message.DirectMessageSender
 import mls.MlsIdentityRepository
-import uniffi.lib_duckcount.generateSymmetricEncryptionKey
 import uniffi.lib_duckcount.newOneTimeExpenseId
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.EmptyResult
 import util.NetworkError
 import util.Result
