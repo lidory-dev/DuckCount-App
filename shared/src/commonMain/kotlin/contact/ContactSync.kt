@@ -5,6 +5,7 @@ import database.data.repository.ContactRepository
 import database.data.repository.ContactRequestRepository
 import message.DirectMessageSync
 import message.DirectMessageSyncError
+import mls.MlsIdentityRepository
 import push.WakeList
 import util.EmptyResult
 import util.Result
@@ -40,6 +41,7 @@ class ContactSync(
     private val profileKeyPull: ProfileKeyPull,
     private val blockedUserRepository: BlockedUserRepository,
     private val wakeList: WakeList,
+    private val mlsIdentityRepository: MlsIdentityRepository,
 ) {
     /**
      * Takes in what the server holds for the user, then [backUp]s what came of it, and says
@@ -66,7 +68,8 @@ class ContactSync(
 
     /**
      * Carries the contact changes this device made to the vault, and who the user blocked or
-     * unblocked, see [BlockedUserRepository.backUp], hands the key to the user's
+     * unblocked, see [BlockedUserRepository.backUp], copies the pins made since the MLS client opened,
+     * see [MlsIdentityRepository.copyPins], hands the key to the user's
      * profile to the contacts who do not hold it yet, or are owed it again since the user edited
      * the profile, reads the profiles of the contacts it has no name for, or was missing the
      * current key of and has a new one from, or who handed theirs over since the last read, see
@@ -104,6 +107,8 @@ class ContactSync(
         profileKeyPull.requestMissingKeys().onError { failure = failure ?: it }
 
         blockedUserRepository.backUp().onError { failure = failure ?: it }
+
+        mlsIdentityRepository.copyPins()
 
         wakeList.rebuild()
 

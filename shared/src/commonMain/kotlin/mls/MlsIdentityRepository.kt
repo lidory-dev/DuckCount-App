@@ -1,5 +1,6 @@
 package mls
 
+import authenticationUtils.SessionKeeper
 import authenticationUtils.getAuthenticatedUserUuid
 import authenticationUtils.getRootKey
 import database.data.local.dao.IdentityConflictDao
@@ -30,7 +31,9 @@ import vault.VaultRepository
  * holds too and which go back into the client before anything gets hold of it. Building a
  * channel or joining one pins whatever identity the key package or the Welcome carries, and
  * all of it goes through this client, so one opened without its pins, as a log-out leaves
- * it, would let the server decide who each contact is, the one thing pinning is for.
+ * it, would let the server decide who each contact is, the one thing pinning is for. So does the
+ * copy this device keeps of every pin, see [PinCopyStore], which the vault's cannot be, holding
+ * contacts alone: those the user pinned in a group before sending them a request, say.
  *
  * One client is opened per process and kept for the rest of it. That is required, not
  * merely cheaper (opening one derives its storage key with Argon2id): two clients over
@@ -43,7 +46,8 @@ class MlsIdentityRepository(
     private val vaultRepository: VaultRepository,
     private val identityConflictDao: IdentityConflictDao,
     private val wakeList: WakeList,
-) {
+    private val pinCopyStore: PinCopyStore,
+) : SessionKeeper {
     private val mutex = Mutex()
 
     private var opened: MlsClient? = null
@@ -65,7 +69,7 @@ class MlsIdentityRepository(
             is Result.Error -> return identity
         }
 
-        val restored = restorePins(client = client)
+        val restored = checkPins(client = client)
 
         if (restored is Result.Error) {
             // Not kept, since nothing may use it without its pins. The next attempt opens it
@@ -169,37 +173,91 @@ class MlsIdentityRepository(
         }
 
     /**
-     * Pins in [client] the identity the vault holds for each of the user's contacts.
+     * Checks the pins [client] holds against the copy this device keeps of every pin, with the
+     * identity the vault holds for each of the user's contacts where the copy holds none, and puts
+     * back whatever the client lacks, see [checkPinsAgainst]: after a log-out, every one of them.
+     * Before anything else gets hold of the client, as the library asks.
      *
-     * On every open rather than once, which costs a vault read and nothing else: pinning a
-     * key already pinned changes nothing, and there is then no state saying the pins are
-     * back that could disagree with the store they live in.
+     * On every open rather than once, which costs a vault read and nothing else: pinning a key
+     * already pinned changes nothing, and there is then no state saying the pins are back that could
+     * disagree with the store they live in.
      *
-     * One that disagrees with a pin already held leaves that pin as it was, and blocks the
-     * contact, see [IdentityConflictEntity], who stops waking the user there and then, see
-     * [WakeList].
+     * A user whose identity is in doubt keeps the pin they have, and is blocked, see
+     * [IdentityConflictEntity], which stops them waking the user there and then, see [WakeList].
      */
-    private suspend fun restorePins(client: MlsClient): EmptyResult<MlsIdentityError> {
+    private suspend fun checkPins(client: MlsClient): EmptyResult<MlsIdentityError> {
         val contacts = when (val read = vaultRepository.getContactBook()) {
             is Result.Success -> read.data.contacts
             is Result.Error -> return Result.Error(MlsIdentityError.Vault(read.error))
         }
 
-        try {
-            contacts.forEach { (userUuid, contact) ->
-                val signatureKey = contact.mlsSignaturePublicKey ?: return@forEach
+        val userUuid = client.userUuid()
+        val kept = pinCopyStore.read(userUuid = userUuid)
 
-                if (!client.restorePin(peerUuid = userUuid, signatureKey = signatureKey)) {
-                    identityConflictDao.insert(IdentityConflictEntity(peerUuid = userUuid))
-
-                    wakeList.rebuild()
-                }
-            }
+        val check = try {
+            client.checkPinsAgainst(
+                kept = kept,
+                vaultPins = contacts.mapNotNull { (peerUuid, contact) ->
+                    contact.mlsSignaturePublicKey?.let { peerUuid to it }
+                }.toMap(),
+            )
         } catch (_: MlsException) {
             return Result.Error(MlsIdentityError.Crypto)
         }
 
+        if (check.copy.keys != kept.keys) pinCopyStore.write(userUuid = userUuid, pins = check.copy)
+
+        reportConflicts(check.conflicting)
+
         return Result.Success(Unit)
+    }
+
+    /**
+     * Adds to the copy this device keeps of every pin, see [PinCopyStore], the pins the client open
+     * in this process holds and the copy lacks, see [copyPinsInto]: those made since it opened. What
+     * every sync of the user's contacts ends with, and the end of a session begins with, see [keep].
+     * A user whose identity is in doubt is blocked, as at an open, see [checkPins]. Nothing at all
+     * with no client open, and nothing should the client or the copy fail: the next open takes them
+     * in.
+     */
+    suspend fun copyPins() {
+        mutex.withLock {
+            val client = opened ?: return
+
+            try {
+                val userUuid = client.userUuid()
+                val kept = pinCopyStore.read(userUuid = userUuid)
+                val check = client.copyPinsInto(kept = kept)
+
+                if (check.copy.keys != kept.keys) pinCopyStore.write(userUuid = userUuid, pins = check.copy)
+
+                reportConflicts(check.conflicting)
+            } catch (_: MlsException) {
+                // See above.
+            } catch (_: IllegalStateException) {
+                // A device locked, see above.
+            }
+        }
+    }
+
+    /** Copies the pins of the session ending, see [copyPins]. */
+    override suspend fun keep() = copyPins()
+
+    override fun forget(userUuid: String) {
+        try {
+            pinCopyStore.clear(userUuid = userUuid)
+        } catch (_: IllegalStateException) {
+            // Never throws, see SessionKeeper.
+        }
+    }
+
+    /** Blocks each of [peerUuids], whose identity is in doubt, see [IdentityConflictEntity]. */
+    private suspend fun reportConflicts(peerUuids: Set<String>) {
+        if (peerUuids.isEmpty()) return
+
+        peerUuids.forEach { identityConflictDao.insert(IdentityConflictEntity(peerUuid = it)) }
+
+        wakeList.rebuild()
     }
 
     /**
@@ -215,3 +273,4 @@ class MlsIdentityRepository(
             }
         }
 }
+

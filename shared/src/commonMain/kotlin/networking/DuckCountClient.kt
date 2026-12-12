@@ -2,9 +2,11 @@ package networking
 
 import authenticationUtils.SessionEnd
 import authenticationUtils.SessionExpiry
+import authenticationUtils.SessionKeeper
 import authenticationUtils.SessionLeftovers
 import authenticationUtils.clearAccountDeletionInDoubt
 import authenticationUtils.clearSession
+import authenticationUtils.getAuthenticatedUserUuid
 import authenticationUtils.getLongLivedToken
 import authenticationUtils.getShortLivedToken
 import authenticationUtils.isAccountDeletionInDoubt
@@ -144,6 +146,7 @@ class DuckCountClient(
     private val localDataDao: LocalDataDao,
     private val sessionLeftovers: List<SessionLeftovers>,
     updateRequirement: UpdateRequirement,
+    private val sessionKeepers: () -> List<SessionKeeper> = { emptyList() },
 ) : Client() {
     /**
      * Set by [endSession], after which no pair is stored again: a refresh that was in flight as
@@ -523,14 +526,32 @@ class DuckCountClient(
      * database with the key just dropped and would go on writing under it, and a launch finding no
      * key discards all of that too, including MLS secrets nothing can bring back.
      *
+     * What the device keeps of the session past its end, see [SessionKeeper], is written first, while
+     * the database and the user's UUID are still there to write it from, unless [isAccountGone]: the
+     * account deleted, whatever was kept of it goes instead.
+     *
      * Not cancellable once started. A forced log-out runs inside whichever request got the `401`,
      * whose caller can go away at any point, and stopping after the credentials but before the
      * database would leave the account's data behind on a device that no longer knows whose it is.
      */
-    suspend fun endSession() {
+    suspend fun endSession(isAccountGone: Boolean = false) {
         withContext(NonCancellable) {
             // First, or a refresh still in flight could store its pair after the vault was cleared.
             tokenStorage.withLock { sessionEnded = true }
+
+            val userUuid = try {
+                getAuthenticatedUserUuid()
+            } catch (_: IllegalStateException) {
+                null
+            }
+
+            sessionKeepers().forEach { keeper ->
+                if (!isAccountGone) {
+                    keeper.keep()
+                } else if (userUuid != null) {
+                    keeper.forget(userUuid = userUuid)
+                }
+            }
 
             clearSession()
 
@@ -570,7 +591,7 @@ class DuckCountClient(
 
         val end = if (!accountStays && isAccountDeletionInDoubt()) SessionEnd.ACCOUNT_DELETED else SessionEnd.EXPIRED
 
-        endSession()
+        endSession(isAccountGone = end == SessionEnd.ACCOUNT_DELETED)
 
         sessionExpiry.signal(end = end)
     }

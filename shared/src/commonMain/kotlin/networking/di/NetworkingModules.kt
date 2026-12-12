@@ -15,7 +15,10 @@ import org.koin.dsl.module
 val networkingModule = module {
     single { SessionExpiry() }
     single { UpdateRequirement() }
-    single { DuckCountClient(get(), get(), getAll(), get()) }
+    single {
+        // Resolved as the session ends: the keepers depend on what depends on this client.
+        DuckCountClient(get(), get(), getAll(), get(), sessionKeepers = { getAll() })
+    }
     single { HaveIBeenPwnedClient() }
     singleOf(::ExpenseApi)
     singleOf(::UserApi)

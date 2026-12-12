@@ -37,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import message.DirectMessageHandling
 import message.ResendsBooked
 import mls.InMemoryMlsStore
+import mls.InMemoryPinCopyStore
 import mls.KeyPackageApi
 import mls.MlsIdentityRepository
 import networking.DuckCountClient
@@ -127,6 +128,7 @@ class ContactRepositoryTest {
         vaultRepository = vaultRepository,
         identityConflictDao = tables.identityConflictDao,
         wakeList = wakeList,
+        pinCopyStore = InMemoryPinCopyStore(),
     )
 
     private val profiles = ProfileRepository(

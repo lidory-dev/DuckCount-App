@@ -106,7 +106,7 @@ class AccountDeletion internal constructor(
         },
         contactUuids = contactDao::getUserUuids,
         sendNotice = contactRepository::sendNotice,
-        endSession = duckCountClient::endSession,
+        endSession = { duckCountClient.endSession(isAccountGone = true) },
     )
 
     /**
