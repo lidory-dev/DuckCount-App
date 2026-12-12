@@ -25,6 +25,7 @@ import util.EmptyResult
 import util.NetworkError
 import util.Result
 import vault.MemberProfileBook
+import vault.RejoinRecordUpdate
 import vault.VaultError
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
@@ -303,6 +304,30 @@ class GroupSyncRejoinTest {
         val bobBack = loggedBackIn(bob, pinned = listOf(alice), contacts = setOf(ALICE))
 
         bobBack.floors[GROUP] = RejoinFloor(minEpoch = 0, removedMembers = setOf(CAROL))
+        server.departs(CAROL)
+
+        bobBack.sync()
+        aliceDevice.sync()
+
+        bobBack.sync()
+
+        assertTrue(server.rejoins.isEmpty())
+        assertNull(bobBack.group().mlsGroupId)
+    }
+
+    /**
+     * Bob reinstalled the app: his phone kept nothing of the group, but a device of his that held it
+     * recorded Carol's removal in the vault, and a tree holding her again is not rejoined from.
+     */
+    @Test
+    fun `a reinstall holds the rejoin to the removals the vault recorded`() = runBlocking<Unit> {
+        val bobBack = loggedBackIn(bob, pinned = listOf(alice), contacts = setOf(ALICE))
+
+        bobBack.vaultBook = MemberProfileBook.EMPTY.withMemberKeys(
+            changed = emptyMap(),
+            forgotten = emptySet(),
+            records = mapOf(GROUP to RejoinRecordUpdate(ownerUuid = ALICE, removedMemberUuids = setOf(CAROL), memberUuids = emptySet())),
+        )
         server.departs(CAROL)
 
         bobBack.sync()

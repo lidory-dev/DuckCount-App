@@ -339,16 +339,18 @@ class VaultRepository(
 
     /**
      * Writes the signature keys of the members of each group in [changed] into what the vault
-     * holds, and drops those of each group in [forgotten], see [MemberProfileBook.withMemberKeys]:
-     * written against the version read, as [updateMemberProfiles], and not at all when the vault
-     * holds them already.
+     * holds, with the rejoin record of each group in [records], and drops both of each group in
+     * [forgotten], see [MemberProfileBook.withMemberKeys]: written against the version read, as
+     * [updateMemberProfiles], and not at all when the vault holds them already.
      */
     override suspend fun updateGroupMemberKeys(
         changed: Map<String, Map<String, ByteArray>>,
         forgotten: Set<String>,
+        records: Map<String, RejoinRecordUpdate>,
     ): EmptyResult<VaultError> =
         updateMemberProfileBook { book ->
-            book.withMemberKeys(changed = changed, forgotten = forgotten).takeUnless { it.holdsSameAs(book) }
+            book.withMemberKeys(changed = changed, forgotten = forgotten, records = records)
+                .takeUnless { it.holdsSameAs(book) }
         }
 
     /** Writes what [change] makes of the book the vault holds, or nothing when it makes it nothing. */

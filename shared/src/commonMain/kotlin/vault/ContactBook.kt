@@ -53,9 +53,12 @@ private const val FULL_NAME = "full_name"
  * [ContactEntity.verifiedSafetyNumber][database.data.local.entity.ContactEntity.verifiedSafetyNumber].
  *
  * A former contact, whichever of the two removed the other, or whose account was deleted, leaves
- * an entry of another kind, under the same UUID, whose `former_contact` is `true` and whose
- * `full_name` is the name this device showed for them, and nothing else: no key and no pin, which
- * only somebody this device still reads and reaches as a contact has any use for. The key to their
+ * an entry of another kind, under the same UUID, whose `former_contact` is `true`, whose
+ * `full_name` is the name this device showed for them, and whose `mls_signature_public_key` is the
+ * identity pinned for them, and nothing else: no key, which only somebody this device still reads
+ * as a contact has any use for. The pin stays, as every pin this device holds does, so that a device
+ * that lost its own copy of them, to a reinstall or a new phone, still knows who they were should
+ * they become a contact again, see [pins]. The key to their
  * profile goes with the contact, and the server deletes a deleted account's profile, every version
  * of it, along with the account, so a device that lost its data, to a log-out, a reinstall or a new
  * phone, would otherwise never learn again who they were in the expenses the two of them share, see
@@ -101,6 +104,17 @@ class ContactBook private constructor(private val entries: JsonObject) {
         }.toMap()
 
     /**
+     * Every MLS identity this book pins, contacts' and former contacts' alike, keyed by user UUID:
+     * what a device puts back as its pins as it opens its MLS client, see
+     * [MlsIdentityRepository][mls.MlsIdentityRepository]. An entry whose pin is not Base64, which only
+     * a newer build could have written, is left out.
+     */
+    val pins: Map<String, ByteArray>
+        get() = entries.mapNotNull { (userUuid, entry) ->
+            entry.key(field = MLS_SIGNATURE_PUBLIC_KEY)?.let { userUuid to it }
+        }.toMap()
+
+    /**
      * The name of each former contact, keyed by their user UUID: what the expenses the two of them
      * share show for them on a device that lost its data, which has no other way left to learn it,
      * see [ContactRepository.restore][database.data.repository.ContactRepository.restore].
@@ -117,12 +131,12 @@ class ContactBook private constructor(private val entries: JsonObject) {
      * it yet, or are in it as a former contact, or null when it pins another identity for them
      * than [contact] does.
      *
-     * The entry of a former contact is replaced whole, as if there were none: a new request,
-     * accepted either way, made them a contact again, which even one whose account deletion was
-     * announced can be, the notice going out before the account does and the deletion having
-     * failed, see [account.AccountDeletion]. Carried over, its marker would leave them out of
-     * [contacts], and a device restoring from the book would bring them back as nothing but a
-     * name, with no pin.
+     * The entry of a former contact is replaced whole, as if there were none, but for the identity
+     * pinned for them, which [contact] is held to as any contact's: a new request, accepted either
+     * way, made them a contact again, which even one whose account deletion was announced can be,
+     * the notice going out before the account does and the deletion having failed, see
+     * [account.AccountDeletion]. Carried over, its marker would leave them out of [contacts], and a
+     * device restoring from the book would bring them back as nothing but a name.
      *
      * The other fields of a contact already in it are carried over as they were read, and
      * so is their pinned identity when [contact] carries none: a device that has not met
@@ -141,10 +155,10 @@ class ContactBook private constructor(private val entries: JsonObject) {
      * book.
      */
     fun with(userUuid: String, contact: VaultContact): ContactBook? {
-        val stored = (entries[userUuid] as? JsonObject)?.takeUnless { it.isFormerContact() }
-            ?: JsonObject(emptyMap())
+        val entry = entries[userUuid] as? JsonObject
+        val stored = entry?.takeUnless { it.isFormerContact() } ?: JsonObject(emptyMap())
 
-        val storedPin = stored.key(field = MLS_SIGNATURE_PUBLIC_KEY)
+        val storedPin = entry?.key(field = MLS_SIGNATURE_PUBLIC_KEY)
         val pin = contact.mlsSignaturePublicKey
 
         if (storedPin != null && pin != null && !storedPin.contentEquals(pin)) return null
@@ -152,6 +166,10 @@ class ContactBook private constructor(private val entries: JsonObject) {
         val fields = mutableMapOf<String, JsonElement>()
 
         fields += stored
+
+        if (stored.isEmpty() && storedPin != null) {
+            fields[MLS_SIGNATURE_PUBLIC_KEY] = JsonPrimitive(Base64.Default.encode(storedPin))
+        }
 
         fields[PROFILE_ENCRYPTION_KEY] =
             JsonPrimitive(Base64.Default.encode(contact.profileEncryptionKey))
@@ -180,21 +198,23 @@ class ContactBook private constructor(private val entries: JsonObject) {
 
     /**
      * This book with [userUuid] as a former contact, under [fullName], the name this device showed
-     * for them, see [formerContacts], or without them when it showed none, there being nothing
-     * else to keep of them.
+     * for them, see [formerContacts], and the identity pinned for them, see [pins], or without them
+     * when it showed no name and pinned nothing, there being nothing else to keep of them.
      *
-     * Their entry is replaced whole, every field it carried going as [without] has them go: their
-     * key and their pin, and whatever this build does not know, all of it about a contact they no
-     * longer are.
+     * Their entry is replaced whole, every other field it carried going as [without] has them go:
+     * their key, and whatever this build does not know, all of it about a contact they no longer are.
      */
     fun withFormerContact(userUuid: String, fullName: String?): ContactBook {
-        fullName ?: return without(userUuid = userUuid)
+        val pin = entries[userUuid]?.key(field = MLS_SIGNATURE_PUBLIC_KEY)
+
+        if (fullName == null && pin == null) return without(userUuid = userUuid)
 
         val entry = JsonObject(
-            mapOf(
+            listOfNotNull(
                 FORMER_CONTACT to JsonPrimitive(true),
-                FULL_NAME to JsonPrimitive(fullName),
-            ),
+                fullName?.let { FULL_NAME to JsonPrimitive(it) },
+                pin?.let { MLS_SIGNATURE_PUBLIC_KEY to JsonPrimitive(Base64.Default.encode(it)) },
+            ).toMap(),
         )
 
         return ContactBook(JsonObject(entries + (userUuid to entry)))

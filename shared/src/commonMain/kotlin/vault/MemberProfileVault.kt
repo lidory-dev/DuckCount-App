@@ -23,5 +23,6 @@ interface MemberProfileVault {
     suspend fun updateGroupMemberKeys(
         changed: Map<String, Map<String, ByteArray>>,
         forgotten: Set<String>,
+        records: Map<String, RejoinRecordUpdate>,
     ): EmptyResult<VaultError>
 }

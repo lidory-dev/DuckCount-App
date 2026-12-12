@@ -359,9 +359,7 @@ class GroupRejoiner internal constructor(
         // the server took too, a new phone's only floor.
         val minEpoch = maxOf(floor?.minEpoch ?: 0, group.keyGeneration)
 
-        // A member the server lists is one the creator may have added back while this device was out:
-        // held to their removal, the group would never be rejoined again.
-        val removedMembers = floor?.removedMembers.orEmpty() - listing.members.mapTo(HashSet()) { it.userUuid }
+        val listedUuids = listing.members.mapTo(HashSet()) { it.userUuid }
 
         for (publisher in publishers) {
             val published = when (val fetched = groupInfoOf(group.uuid, publisher.publisherUuid)) {
@@ -381,10 +379,19 @@ class GroupRejoiner internal constructor(
                 is Result.Error -> return Rejoining.Stopped(failure = GroupSyncError.Vault(read.error))
             }
 
-            val vouchedMembers = when (val read = book()) {
-                is Result.Success -> read.data.memberKeysOf(groupUuid = group.uuid)
+            val memberBook = when (val read = book()) {
+                is Result.Success -> read.data
                 is Result.Error -> return Rejoining.Stopped(failure = GroupSyncError.Vault(read.error))
             }
+
+            val vouchedMembers = memberBook.memberKeysOf(groupUuid = group.uuid)
+
+            // What a device of the user's that held the group recorded, all a reinstall has.
+            val record = memberBook.rejoinRecordOf(groupUuid = group.uuid)
+
+            // A member the server lists is one the creator may have added back while this device was
+            // out: held to their removal, the group would never be rejoined again.
+            val removedMembers = (floor?.removedMembers.orEmpty() + record?.removedMembers.orEmpty()) - listedUuids
 
             val attempt = withContext(NonCancellable) {
                 attempt(
@@ -401,7 +408,7 @@ class GroupRejoiner internal constructor(
                         publisherUuid = publisher.publisherUuid,
                         recorded = floor?.members.orEmpty() + vouchedMembers.keys,
                         removed = removedMembers,
-                        creatorUuid = floor?.ownerUuid ?: group.ownerUuid,
+                        creatorUuid = floor?.ownerUuid ?: record?.ownerUuid ?: group.ownerUuid,
                     ),
                     sealer = keySealer,
                 )
@@ -756,8 +763,8 @@ private sealed interface Attempt {
  * What the device knew of a group before rejoining it, for who may confirm it, see [confirmersOf]: the
  * user, [selfUuid]; who the server says published the GroupInfo, [publisherUuid], taken for its signer
  * only should the GroupInfo not say; the members this device or the vault recorded of it, [recorded];
- * those this device saw removed, [removed]; and its creator, [creatorUuid], as this device recorded
- * them, or as the server lists them.
+ * those this device or the vault saw removed, [removed]; and its creator, [creatorUuid], as this device
+ * or the vault recorded them, or as the server lists them.
  */
 private class RejoinTrust(
     val selfUuid: String,

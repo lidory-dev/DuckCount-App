@@ -474,11 +474,11 @@ class ContactBookTest {
     }
 
     /**
-     * Alice is no longer a contact, whoever ended it: the key to her profile goes, so her name is
-     * all there is left to keep, and her pin and the rest go with the contact she no longer is.
+     * Alice is no longer a contact, whoever ended it: the key to her profile goes, so her name and
+     * her pin are all there is left to keep, and the rest goes with the contact she no longer is.
      */
     @Test
-    fun `a former contact survives being sealed and read back as their name alone`() {
+    fun `a former contact survives being sealed and read back as their name and pin alone`() {
         val book = ContactBook.EMPTY
             .with(
                 userUuid = alice,
@@ -497,14 +497,30 @@ class ContactBookTest {
 
         assertEquals(mapOf(alice to "Alice Martin"), reread.formerContacts)
         assertEquals(setOf(bob), reread.contacts.keys)
-        assertEquals(setOf("former_contact", "full_name"), entry.jsonObject.keys)
+        assertEquals(setOf("former_contact", "full_name", "mls_signature_public_key"), entry.jsonObject.keys)
+        assertContentEquals(aliceSignatureKey, reread.pins[alice])
+    }
+
+    /** With no name known, her pin is all there is to keep of her. */
+    @Test
+    fun `a former contact with no name known keeps their pin alone`() {
+        val book = ContactBook.EMPTY
+            .with(userUuid = alice, contact = contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = aliceSignatureKey))!!
+            .with(userUuid = bob, contact = contact(profileEncryptionKey = bobKey))!!
+            .withFormerContact(userUuid = alice, fullName = null)
+
+        val reread = ContactBook.parse(plaintext = book.serialize())!!
+
+        assertTrue(reread.formerContacts.isEmpty())
+        assertEquals(setOf(bob), reread.contacts.keys)
+        assertEquals(setOf(alice), reread.pins.keys)
     }
 
     /** Nothing else is left to keep of her, so she goes. */
     @Test
-    fun `a former contact with no name known is dropped`() {
+    fun `a former contact with no name known nor pin is dropped`() {
         val book = ContactBook.EMPTY
-            .with(userUuid = alice, contact = contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = aliceSignatureKey))!!
+            .with(userUuid = alice, contact = contact(profileEncryptionKey = aliceKey))!!
             .with(userUuid = bob, contact = contact(profileEncryptionKey = bobKey))!!
             .withFormerContact(userUuid = alice, fullName = null)
 
@@ -570,8 +586,7 @@ class ContactBookTest {
 
     /**
      * A new request made Alice and the user contacts again, accepted either way. Kept, the marker
-     * would leave her out of the contacts, and every restore would bring her back as a name alone,
-     * with no pin.
+     * would leave her out of the contacts, and every restore would bring her back as a name alone.
      */
     @Test
     fun `a former contact added back is a contact again with nothing of the former one left`() {
@@ -592,13 +607,32 @@ class ContactBookTest {
         assertEquals(setOf("profile_encryption_key", "mls_signature_public_key"), entry.jsonObject.keys)
     }
 
+    /** Her pin outlived the contact: she comes back under the identity pinned for her, or not at all. */
+    @Test
+    fun `a former contact added back under another identity is refused`() {
+        val former = ContactBook.EMPTY
+            .with(userUuid = alice, contact = contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = aliceSignatureKey))!!
+            .withFormerContact(userUuid = alice, fullName = "Alice Martin")
+
+        assertNull(
+            former.with(
+                userUuid = alice,
+                contact = contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = byteArrayOf(8, 8, 8)),
+            ),
+        )
+
+        val back = former.with(userUuid = alice, contact = contact(profileEncryptionKey = byteArrayOf(9, 9)))!!
+
+        assertContentEquals(aliceSignatureKey, back.contacts[alice]?.mlsSignaturePublicKey)
+    }
+
     /**
      * What a backup writes once Alice removed the user, Bob deleted his account and the user
      * removed Carol, whom this device never read a name for, while Dave was added: of the first
-     * two, their names alone are left, the same way, and nothing at all of Carol.
+     * two, their names alone are left, and Alice's pin, the same way, and nothing at all of Carol.
      */
     @Test
-    fun `a backup keeps nothing of a former contact but their name whoever ended it`() {
+    fun `a backup keeps nothing of a former contact but their name and pin whoever ended it`() {
         val carol = "f0b7a2a1-5a9c-4f0e-9a43-0c1d2e3f4a5b"
         val dave = "5b4a3f2e-1d0c-43a9-8e0f-9c5a1a2b7f0a"
 
@@ -624,7 +658,7 @@ class ContactBookTest {
 
         assertEquals(mapOf(alice to "Alice Martin", bob to "Bob Durand"), reread.formerContacts)
         assertEquals(setOf(dave), reread.contacts.keys)
-        assertEquals(setOf("former_contact", "full_name"), entries.getValue(alice).jsonObject.keys)
+        assertEquals(setOf("former_contact", "full_name", "mls_signature_public_key"), entries.getValue(alice).jsonObject.keys)
         assertEquals(setOf("former_contact", "full_name"), entries.getValue(bob).jsonObject.keys)
         assertTrue(carol !in entries.keys, "the former contact with no name is still there")
         assertTrue(update.conflicting.isEmpty())

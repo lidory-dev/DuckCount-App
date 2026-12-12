@@ -1,6 +1,7 @@
 package vault
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,6 +21,15 @@ private const val FULL_NAME = "full_name"
 /** The entry holding the signature keys of each group's members, which is nobody's, see [MemberProfileBook.memberKeysOf]. */
 private const val GROUP_MEMBER_KEYS = "group_member_keys"
 
+/** The entry holding what a rejoin of each group is held to, which is nobody's, see [MemberProfileBook.rejoinRecordOf]. */
+private const val GROUP_REJOIN_RECORDS = "group_rejoin_records"
+
+/** The field of a group's rejoin record naming its creator. */
+private const val OWNER_UUID = "owner_uuid"
+
+/** The field of a group's rejoin record naming the members a Commit took out of it. */
+private const val REMOVED_MEMBERS = "removed_members"
+
 /**
  * The plaintext of [VaultEntryKey.MEMBER_PROFILE_KEYS]. Every member of the user's groups this
  * device learned the profile key of through a group, keyed by their user UUID, each an object whose
@@ -36,6 +46,11 @@ private const val GROUP_MEMBER_KEYS = "group_member_keys"
  * [MemberProfileEntity.ownerKeySentAt][database.data.local.entity.MemberProfileEntity.ownerKeySentAt]:
  * the book is read back only after a log-in, onto a device holding no MLS state, and no message
  * that device reads from then on is older than those the book's keys came in.
+ *
+ * Beside the members, two entries of no member's, see [memberKeysOf] and [rejoinRecordOf]: per group,
+ * the signature key each member signs with, and what a rejoin of the group is held to, both written
+ * from the tree of a device holding the group, for a device coming back from a log-out or a
+ * reinstall, which holds none.
  *
  * Merged rather than overwritten, see [with], for the same reason the contacts are: another device
  * of the user's may have written a member this one never met, or a better key for one it did.
@@ -119,20 +134,66 @@ class MemberProfileBook private constructor(private val entries: JsonObject) {
             .toMap()
 
     /**
+     * What a rejoin of the group [groupUuid] is held to, as devices of the user's that held the group
+     * recorded it, see [VaultRejoinRecord], or null when none did: what a device that kept nothing of
+     * the group itself, a new phone or a reinstall, rejoins it with, see [group.GroupRejoiner].
+     *
+     * Its members are recorded by [memberKeysOf]. Kept apart from them all the same, a member there
+     * vouching for the group where a member here is one it holds the rejoin against.
+     *
+     * A UUID that is not text, which only a newer build could have written, is left out.
+     */
+    fun rejoinRecordOf(groupUuid: String): VaultRejoinRecord? {
+        val record = ((entries[GROUP_REJOIN_RECORDS] as? JsonObject)?.get(groupUuid) as? JsonObject) ?: return null
+
+        return VaultRejoinRecord(
+            ownerUuid = (record[OWNER_UUID] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+            removedMembers = (record[REMOVED_MEMBERS] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.takeIf { uuid -> uuid.isString }?.contentOrNull }
+                .toSet(),
+        )
+    }
+
+    /**
      * This book with the members of each group in [changed] as it maps them, in place of those it
      * held, the members a device read from the group's tree being all there is to say of who is in
      * it, and those of each group in [forgotten] gone: an entry of their own, which is nobody's and
      * which [members] leaves out as it does any entry with no profile key, and every other left as
      * it was read.
+     *
+     * So with the rejoin record of each group in [records], see [rejoinRecordOf], merged with the one
+     * the book held: its creator as the book named them first, a group's creator being who they were
+     * as it was created, and the members a Commit took out of it, those the book held and those the
+     * device saw, but for those the group holds again, [RejoinRecordUpdate.memberUuids]: a member
+     * added back is no longer one to hold the rejoin against. The record of each group in [forgotten]
+     * goes too.
      */
-    fun withMemberKeys(changed: Map<String, Map<String, ByteArray>>, forgotten: Set<String>): MemberProfileBook {
+    fun withMemberKeys(
+        changed: Map<String, Map<String, ByteArray>>,
+        forgotten: Set<String>,
+        records: Map<String, RejoinRecordUpdate> = emptyMap(),
+    ): MemberProfileBook {
         val groups = (entries[GROUP_MEMBER_KEYS] as? JsonObject).orEmpty() - forgotten + changed.mapValues { (_, members) ->
             JsonObject(members.mapValues { (_, key) -> JsonPrimitive(Base64.Default.encode(key)) })
         }
 
-        return MemberProfileBook(
-            JsonObject(if (groups.isEmpty()) entries - GROUP_MEMBER_KEYS else entries + (GROUP_MEMBER_KEYS to JsonObject(groups))),
-        )
+        val recorded = (entries[GROUP_REJOIN_RECORDS] as? JsonObject).orEmpty() - forgotten + records.mapValues { (groupUuid, update) ->
+            val held = rejoinRecordOf(groupUuid)
+            val removed = (held?.removedMembers.orEmpty() + update.removedMemberUuids) - update.memberUuids
+
+            JsonObject(
+                mapOf(
+                    OWNER_UUID to JsonPrimitive(held?.ownerUuid ?: update.ownerUuid),
+                    REMOVED_MEMBERS to JsonArray(removed.sorted().map { JsonPrimitive(it) }),
+                ),
+            )
+        }
+
+        val updated = entries
+            .let { if (groups.isEmpty()) it - GROUP_MEMBER_KEYS else it + (GROUP_MEMBER_KEYS to JsonObject(groups)) }
+            .let { if (recorded.isEmpty()) it - GROUP_REJOIN_RECORDS else it + (GROUP_REJOIN_RECORDS to JsonObject(recorded)) }
+
+        return MemberProfileBook(JsonObject(updated))
     }
 
     /** Whether this book says exactly what [other] does. */
@@ -162,6 +223,24 @@ class MemberProfileBook private constructor(private val entries: JsonObject) {
             }.getOrNull()
     }
 }
+
+/**
+ * What a rejoin of one group is held to, as the vault holds it, see [MemberProfileBook.rejoinRecordOf]:
+ * its creator, [ownerUuid], null when no device recorded them, and the members a Commit took out of
+ * it and did not add back, [removedMembers].
+ */
+class VaultRejoinRecord(val ownerUuid: String?, val removedMembers: Set<String>)
+
+/**
+ * What a device holding a group saw of it, for its rejoin record, see [MemberProfileBook.withMemberKeys]:
+ * its creator, [ownerUuid], the members its trees named and no longer hold, [removedMemberUuids], and
+ * those its tree holds, [memberUuids], the user aside.
+ */
+class RejoinRecordUpdate(
+    val ownerUuid: String,
+    val removedMemberUuids: Set<String>,
+    val memberUuids: Set<String>,
+)
 
 /**
  * One member as the vault holds them, see [MemberProfileBook].

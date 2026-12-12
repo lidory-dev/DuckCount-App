@@ -18,6 +18,7 @@ import util.Result
 import vault.InMemoryMemberProfileVault
 import vault.InMemoryProfileKeyVault
 import vault.MemberProfileBook
+import vault.RejoinRecordUpdate
 import vault.VaultError
 import vault.VaultMemberProfile
 import kotlin.test.Test
@@ -92,6 +93,9 @@ class MemberProfileRepositoryTest {
     /** What the last backup of the groups' member keys found the vault holding. */
     private var backedUpDigest: Int? = null
 
+    /** What the trees of each group this device holds named, as the database records it, see [RejoinRecordUpdate]. */
+    private var records = emptyMap<String, RejoinRecordUpdate>()
+
     private val members = MemberProfileRepository(
         memberProfileDao = tables.memberProfileDao,
         memberProfileVault = vault,
@@ -104,6 +108,7 @@ class MemberProfileRepositoryTest {
         markRestored = { toRestore = false },
         heldMemberKeys = { heldKeys },
         groupsToForget = { leftGroups },
+        rejoinRecordsOf = { groupUuids -> records.filterKeys { it in groupUuids } },
         backedUpMemberKeys = { backedUpDigest },
         markMemberKeysBackedUp = { backedUpDigest = it },
     )
@@ -155,6 +160,27 @@ class MemberProfileRepositoryTest {
 
         assertTrue(vault.book.memberKeysOf(groupUuid = GROUP).isEmpty())
         assertEquals(setOf(PAUL), vault.book.memberKeysOf(groupUuid = OTHER_GROUP).keys)
+    }
+
+    /**
+     * Who a Commit took out of a group, and its creator, reach the vault with its members' keys, for
+     * a reinstall to rejoin it against, see [vault.MemberProfileBook.rejoinRecordOf].
+     */
+    @Test
+    fun `who was removed from a group reaches the vault and a change to it is written again`() = runBlocking<Unit> {
+        heldKeys = listOf(signatureKey(GROUP, NINA, ninaSignatureKey))
+        records = mapOf(GROUP to RejoinRecordUpdate(ownerUuid = NINA, removedMemberUuids = setOf(PAUL), memberUuids = setOf(NINA)))
+
+        assertIs<Result.Success<Unit>>(members.backUp())
+
+        assertEquals(setOf(PAUL), vault.book.rejoinRecordOf(groupUuid = GROUP)?.removedMembers)
+        assertEquals(NINA, vault.book.rejoinRecordOf(groupUuid = GROUP)?.ownerUuid)
+
+        records = mapOf(GROUP to RejoinRecordUpdate(ownerUuid = NINA, removedMemberUuids = setOf(PAUL, CAROL), memberUuids = setOf(NINA)))
+
+        assertIs<Result.Success<Unit>>(members.backUp())
+
+        assertEquals(setOf(PAUL, CAROL), vault.book.rejoinRecordOf(groupUuid = GROUP)?.removedMembers)
     }
 
     /**

@@ -174,7 +174,8 @@ class MlsIdentityRepository(
 
     /**
      * Checks the pins [client] holds against the copy this device keeps of every pin, with the
-     * identity the vault holds for each of the user's contacts where the copy holds none, and puts
+     * identity the vault holds for each of the user's contacts and former contacts where the copy
+     * holds none, see [vault.ContactBook.pins], and puts
      * back whatever the client lacks, see [checkPinsAgainst]: after a log-out, every one of them.
      * Before anything else gets hold of the client, as the library asks.
      *
@@ -186,8 +187,8 @@ class MlsIdentityRepository(
      * [IdentityConflictEntity], which stops them waking the user there and then, see [WakeList].
      */
     private suspend fun checkPins(client: MlsClient): EmptyResult<MlsIdentityError> {
-        val contacts = when (val read = vaultRepository.getContactBook()) {
-            is Result.Success -> read.data.contacts
+        val vaultPins = when (val read = vaultRepository.getContactBook()) {
+            is Result.Success -> read.data.pins
             is Result.Error -> return Result.Error(MlsIdentityError.Vault(read.error))
         }
 
@@ -195,12 +196,7 @@ class MlsIdentityRepository(
         val kept = pinCopyStore.read(userUuid = userUuid)
 
         val check = try {
-            client.checkPinsAgainst(
-                kept = kept,
-                vaultPins = contacts.mapNotNull { (peerUuid, contact) ->
-                    contact.mlsSignaturePublicKey?.let { peerUuid to it }
-                }.toMap(),
-            )
+            client.checkPinsAgainst(kept = kept, vaultPins = vaultPins)
         } catch (_: MlsException) {
             return Result.Error(MlsIdentityError.Crypto)
         }

@@ -71,6 +71,7 @@ internal class InMemoryMemberProfileVault : MemberProfileVault {
     override suspend fun updateGroupMemberKeys(
         changed: Map<String, Map<String, ByteArray>>,
         forgotten: Set<String>,
+        records: Map<String, RejoinRecordUpdate>,
     ): EmptyResult<VaultError> {
         memberKeyUpdates++
 
@@ -86,7 +87,7 @@ internal class InMemoryMemberProfileVault : MemberProfileVault {
             return Result.Error(VaultError.Contended)
         }
 
-        val updated = read.withMemberKeys(changed = changed, forgotten = forgotten)
+        val updated = read.withMemberKeys(changed = changed, forgotten = forgotten, records = records)
 
         if (updated.holdsSameAs(read)) return Result.Success(Unit)
 

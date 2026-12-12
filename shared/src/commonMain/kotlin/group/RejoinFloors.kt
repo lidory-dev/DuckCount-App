@@ -104,8 +104,11 @@ private const val REJOIN_FLOORS_PREFIX = "rejoinFloors."
  *   key, which only the user's devices seal, see [GroupKeyCopies].
  * - A group the user is no longer in, or no longer on this device, goes.
  *
- * Nothing is kept on a device the user never logged out of: a new phone rejoins with no floor but
- * the user's copy of the key, and the members confirming the group, see [GroupRejoiner].
+ * Nothing is kept on a device the user never logged out of: a new phone, or a reinstall, rejoins with
+ * the floor of the user's copy of the key, and what the vault records of the group, its creator and
+ * the members a Commit took out of it, see [vault.MemberProfileBook.rejoinRecordOf], which the server
+ * can hand back as an older version but never forge, and the members confirming the group, see
+ * [GroupRejoiner].
  *
  * [store] is [VaultRejoinFloorStore], [userUuid] is [getAuthenticatedUserUuid], [groups],
  * [memberUuidsOf], [signedMemberUuidsOf] and [pendingRejoins] are [GroupDao.getAll],

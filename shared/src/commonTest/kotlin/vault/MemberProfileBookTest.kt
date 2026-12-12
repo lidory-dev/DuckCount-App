@@ -290,6 +290,81 @@ class MemberProfileBookTest {
         assertEquals(setOf(paul), reread(withPaul).memberKeysOf(groupUuid = group).keys)
     }
 
+    /** A device that kept nothing of the group, a reinstall, reads what devices that held it saw. */
+    @Test
+    fun `a group's rejoin record reads back for that group and no other`() {
+        val book = reread(
+            MemberProfileBook.EMPTY.withMemberKeys(
+                changed = mapOf(group to mapOf(nina to ninaKey)),
+                forgotten = emptySet(),
+                records = mapOf(group to RejoinRecordUpdate(ownerUuid = nina, removedMemberUuids = setOf(paul), memberUuids = setOf(nina))),
+            ),
+        )
+
+        val record = assertNotNull(book.rejoinRecordOf(groupUuid = group))
+
+        assertEquals(nina, record.ownerUuid)
+        assertEquals(setOf(paul), record.removedMembers)
+        assertNull(book.rejoinRecordOf(groupUuid = otherGroup))
+        assertEquals(setOf(nina), book.memberKeysOf(groupUuid = group).keys)
+        assertTrue(book.members.isEmpty())
+    }
+
+    /**
+     * Another device saw Paul removed, this one saw Nina removed and Paul added back: Nina stays
+     * removed, Paul is a member again, and the creator is the one first recorded.
+     */
+    @Test
+    fun `a rejoin record merges the removals each device saw but for those back in the group`() {
+        val first = MemberProfileBook.EMPTY.withMemberKeys(
+            changed = emptyMap(),
+            forgotten = emptySet(),
+            records = mapOf(group to RejoinRecordUpdate(ownerUuid = nina, removedMemberUuids = setOf(paul), memberUuids = emptySet())),
+        )
+
+        val book = reread(
+            reread(first).withMemberKeys(
+                changed = emptyMap(),
+                forgotten = emptySet(),
+                records = mapOf(group to RejoinRecordUpdate(ownerUuid = paul, removedMemberUuids = setOf(nina), memberUuids = setOf(paul))),
+            ),
+        )
+
+        val record = assertNotNull(book.rejoinRecordOf(groupUuid = group))
+
+        assertEquals(setOf(nina), record.removedMembers)
+        assertEquals(nina, record.ownerUuid)
+    }
+
+    @Test
+    fun `a group forgotten takes its rejoin record with it`() {
+        val book = MemberProfileBook.EMPTY.withMemberKeys(
+            changed = mapOf(group to mapOf(nina to ninaKey)),
+            forgotten = emptySet(),
+            records = mapOf(group to RejoinRecordUpdate(ownerUuid = nina, removedMemberUuids = setOf(paul), memberUuids = setOf(nina))),
+        )
+
+        val without = book.withMemberKeys(changed = emptyMap(), forgotten = setOf(group))
+
+        assertNull(without.rejoinRecordOf(groupUuid = group))
+        assertTrue(without.holdsSameAs(MemberProfileBook.EMPTY))
+    }
+
+    /** A build that knows nothing of the records keeps them as it writes a member. */
+    @Test
+    fun `rejoin records survive a member written by a build that knows nothing of them`() {
+        val plaintext = """{"group_rejoin_records": {"$group": {"owner_uuid": "$nina", "removed_members": ["$paul"]}}}"""
+            .encodeToByteArray()
+
+        val book = reread(
+            MemberProfileBook.parse(plaintext = plaintext)!!
+                .with(userUuid = paul, member = member(profileEncryptionKey = paulKey, isFromOwner = true)),
+        )
+
+        assertEquals(setOf(paul), book.rejoinRecordOf(groupUuid = group)?.removedMembers)
+        assertEquals(setOf(paul), book.members.keys)
+    }
+
     @Test
     fun `a key that is not Base64 vouches for nobody`() {
         val plaintext = """{"group_member_keys": {"$group": {"$nina": "not base64 at all!", "$paul": 12}}}""".encodeToByteArray()

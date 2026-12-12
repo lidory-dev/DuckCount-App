@@ -18,6 +18,7 @@ import util.EmptyResult
 import util.Result
 import vault.MemberProfileBook
 import vault.MemberProfileVault
+import vault.RejoinRecordUpdate
 import vault.VaultError
 import vault.VaultMemberProfile
 import kotlin.io.encoding.Base64
@@ -52,7 +53,8 @@ import kotlin.io.encoding.Base64
  * [readFullName] is [ProfileRepository.getFullName], [isToRestore] and [markRestored] are
  * [hasMemberProfilesToRestore] and [clearMemberProfilesToRestore], [heldMemberKeys] and
  * [groupsToForget] are [GroupDao.getHeldMemberSignatureKeys] and
- * [GroupDao.getGroupsNobodyVouchesFor], for the user, and
+ * [GroupDao.getGroupsNobodyVouchesFor], for the user, [rejoinRecordsOf] reads each group's creator
+ * and members from [GroupDao], and
  * [backedUpMemberKeys] and [markMemberKeysBackedUp] are [getBackedUpMemberKeys] and
  * [setBackedUpMemberKeys], or what a test stands in for any of them.
  */
@@ -64,6 +66,7 @@ class MemberProfileRepository internal constructor(
     private val markRestored: () -> Unit,
     private val heldMemberKeys: suspend () -> List<GroupMemberSignatureKeyEntity>,
     private val groupsToForget: suspend () -> List<String>,
+    private val rejoinRecordsOf: suspend (groupUuids: Set<String>) -> Map<String, RejoinRecordUpdate> = { emptyMap() },
     private val backedUpMemberKeys: suspend () -> Int?,
     private val markMemberKeysBackedUp: suspend (digest: Int) -> Unit,
 ) {
@@ -83,6 +86,21 @@ class MemberProfileRepository internal constructor(
         },
         groupsToForget = {
             getAuthenticatedUserUuid()?.let { groupDao.getGroupsNobodyVouchesFor(selfUuid = it) }.orEmpty()
+        },
+        rejoinRecordsOf = { groupUuids ->
+            val selfUuid = getAuthenticatedUserUuid()
+
+            groupUuids.mapNotNull { groupUuid ->
+                val group = groupDao.get(uuid = groupUuid) ?: return@mapNotNull null
+                val memberUuids = groupDao.getMemberUuids(groupUuid = groupUuid).toSet() - setOfNotNull(selfUuid)
+
+                groupUuid to RejoinRecordUpdate(
+                    ownerUuid = group.ownerUuid,
+                    removedMemberUuids = groupDao.getSignedMemberUuids(groupUuid = groupUuid).toSet() -
+                        memberUuids - setOfNotNull(selfUuid),
+                    memberUuids = memberUuids,
+                )
+            }.toMap()
         },
         backedUpMemberKeys = ::getBackedUpMemberKeys,
         markMemberKeysBackedUp = ::setBackedUpMemberKeys,
@@ -219,8 +237,8 @@ class MemberProfileRepository internal constructor(
      * place of is too: the vault holds better, and the row would otherwise be written again by
      * every backup, for nothing.
      *
-     * The signature keys of each group's members go with them, see [backUpMemberKeys], whatever
-     * came of the rest.
+     * The signature keys of each group's members go with them, see [backUpMemberKeys], and what a
+     * rejoin of each group is held to, whatever came of the rest.
      */
     suspend fun backUp(): EmptyResult<GroupSyncError> = backUpMutex.withLock {
         val profiles = backUpProfiles()
@@ -282,11 +300,15 @@ class MemberProfileRepository internal constructor(
 
         if (changed.isEmpty() && forgotten.isEmpty()) return Result.Success(Unit)
 
-        val digest = digestOf(changed = changed, forgotten = forgotten)
+        val records = rejoinRecordsOf(changed.keys)
+
+        val digest = digestOf(changed = changed, forgotten = forgotten, records = records)
 
         if (digest == backedUpMemberKeys()) return Result.Success(Unit)
 
-        val write = whileContended { memberProfileVault.updateGroupMemberKeys(changed = changed, forgotten = forgotten) }
+        val write = whileContended {
+            memberProfileVault.updateGroupMemberKeys(changed = changed, forgotten = forgotten, records = records)
+        }
 
         if (write is Result.Error) return Result.Error(GroupSyncError.Vault(write.error))
 
@@ -368,13 +390,19 @@ class MemberProfileRepository internal constructor(
 }
 
 /** What tells one state of the groups' member keys from another, whatever order they were read in. */
-private fun digestOf(changed: Map<String, Map<String, ByteArray>>, forgotten: Set<String>): Int {
+private fun digestOf(
+    changed: Map<String, Map<String, ByteArray>>,
+    forgotten: Set<String>,
+    records: Map<String, RejoinRecordUpdate>,
+): Int {
     val held = changed.entries.sortedBy { it.key }.joinToString(separator = ";") { (groupUuid, members) ->
         val keys = members.entries.sortedBy { it.key }.joinToString(separator = ",") { (userUuid, key) ->
             "$userUuid=${Base64.Default.encode(key)}"
         }
 
-        "$groupUuid:$keys"
+        val record = records[groupUuid]?.let { "${it.ownerUuid}/${it.removedMemberUuids.sorted().joinToString(separator = ",")}" }
+
+        "$groupUuid:$keys:$record"
     }
 
     return "$held|${forgotten.sorted().joinToString(separator = ",")}".hashCode()
