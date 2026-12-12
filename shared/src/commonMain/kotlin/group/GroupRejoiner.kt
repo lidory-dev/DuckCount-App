@@ -98,7 +98,7 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  * members: the group sync's.
  *
  * [client] is [MlsIdentityRepository.client], [keyCopySealer] is [GroupKeyCopies.sealer],
- * [memberProfileBook] is [MemberProfileVault.getMemberProfileBook],
+ * [memberProfileBook] is [MemberProfileVault.getMemberProfileBook], [rejoinFloorOf] is [RejoinFloors.of],
  * [groupsMissingSignatureKeys] and [recordSignatureKeys] are [GroupDao.getHeldWithoutSignatureKeys]
  * and [GroupDao.upsertSignatureKeys], [storedGroups], [group], [hasPendingChange], [heldKeys] and [saveRejoin] are [GroupDao.getAll],
  * [GroupDao.get], [GroupDao.hasPendingChange], [GroupDao.getKeys] and [GroupDao.saveRejoin],
@@ -110,6 +110,7 @@ class GroupRejoiner internal constructor(
     private val client: suspend () -> Result<MlsClient, MlsIdentityError>,
     private val keyCopySealer: suspend () -> Result<KeyCopySealer, VaultError>,
     private val memberProfileBook: suspend () -> Result<MemberProfileBook, VaultError>,
+    private val rejoinFloorOf: suspend (groupUuid: String) -> RejoinFloor?,
     private val groupsMissingSignatureKeys: suspend () -> List<GroupEntity>,
     private val recordSignatureKeys: suspend (signatureKeys: List<GroupMemberSignatureKeyEntity>) -> Unit,
     private val storedGroups: suspend () -> List<GroupEntity>,
@@ -134,10 +135,12 @@ class GroupRejoiner internal constructor(
         groupMembershipSender: GroupMembershipSender,
         mlsIdentityRepository: MlsIdentityRepository,
         memberProfileVault: MemberProfileVault,
+        rejoinFloors: RejoinFloors,
     ) : this(
         client = mlsIdentityRepository::client,
         keyCopySealer = groupKeyCopies::sealer,
         memberProfileBook = memberProfileVault::getMemberProfileBook,
+        rejoinFloorOf = rejoinFloors::of,
         groupsMissingSignatureKeys = groupDao::getHeldWithoutSignatureKeys,
         recordSignatureKeys = groupDao::upsertSignatureKeys,
         storedGroups = groupDao::getAll,
@@ -340,6 +343,16 @@ class GroupRejoiner internal constructor(
         val expectedMembers = (listing.members.map { it.userUuid } + listing.departed.map { it.userUuid })
             .distinct() - selfUuid
 
+        val floor = rejoinFloorOf(group.uuid)
+
+        // The generation of the user's own copy of the key, which only their devices seal, is an epoch
+        // the server took too, a new phone's only floor.
+        val minEpoch = maxOf(floor?.minEpoch ?: 0, group.keyGeneration)
+
+        // A member the server lists is one the creator may have added back while this device was out:
+        // held to their removal, the group would never be rejoined again.
+        val removedMembers = floor?.removedMembers.orEmpty() - listing.members.mapTo(HashSet()) { it.userUuid }
+
         // The user's copy is of the GroupInfo's epoch: what the link back from the next key opens to.
         val previousKey = heldKeys(group.uuid)
             .firstOrNull { it.generation == listing.keyGeneration && !it.isRecovered }
@@ -374,7 +387,9 @@ class GroupRejoiner internal constructor(
                     group = group,
                     groupInfo = groupInfo,
                     epoch = listing.keyGeneration,
+                    minEpoch = minEpoch,
                     expectedMembers = expectedMembers,
+                    removedMembers = removedMembers.toList(),
                     vouchedMembers = vouchedMembers,
                     previousKey = previousKey,
                     sealer = keySealer,
@@ -397,8 +412,9 @@ class GroupRejoiner internal constructor(
     }
 
     /**
-     * Rejoins [group] from [groupInfo], of [epoch], whose tree is to hold the user and
-     * [expectedMembers], signed by a member pinned or one [vouchedMembers] holds, see [rejoinGroupOf],
+     * Rejoins [group] from [groupInfo], of [epoch], no earlier than [minEpoch], whose tree is to hold the
+     * user and [expectedMembers] and none of [removedMembers], signed by a member pinned or one
+     * [vouchedMembers] holds and none of [removedMembers], see [rejoinGroupOf],
      * the user's copy of the key of [epoch] being [previousKey], if they hold it, and saves and sends the rejoin, its copy of the next key sealed
      * with [sealer], see [GroupRejoiner].
      *
@@ -414,7 +430,9 @@ class GroupRejoiner internal constructor(
         group: GroupEntity,
         groupInfo: ByteArray,
         epoch: Long,
+        minEpoch: Long,
         expectedMembers: List<String>,
+        removedMembers: List<String>,
         vouchedMembers: Map<String, ByteArray>,
         previousKey: ByteArray?,
         sealer: KeyCopySealer,
@@ -425,9 +443,9 @@ class GroupRejoiner internal constructor(
                     groupInfo = groupInfo,
                     groupUuid = group.uuid,
                     expectedEpoch = epoch,
-                    minEpoch = 0,
+                    minEpoch = minEpoch,
                     expectedMembers = expectedMembers,
-                    removedMembers = emptyList(),
+                    removedMembers = removedMembers,
                     vouchedMembers = vouchedMembers,
                 )
             } catch (exception: MlsException) {

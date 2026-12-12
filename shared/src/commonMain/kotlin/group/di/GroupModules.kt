@@ -1,5 +1,6 @@
 package group.di
 
+import authenticationUtils.SessionKeeper
 import group.GroupApi
 import group.GroupCreationSender
 import group.GroupCreator
@@ -20,6 +21,10 @@ import group.GroupProfileKeyDelivery
 import group.GroupRejoiner
 import group.GroupSync
 import group.MemberProfileRepository
+import group.RejoinFloors
+import group.VaultRejoinFloorStore
+import org.koin.core.qualifier.named
+import org.koin.dsl.bind
 import org.koin.dsl.module
 
 val groupModule = module {
@@ -94,8 +99,12 @@ val groupModule = module {
             groupMembershipSender = get(),
             mlsIdentityRepository = get(),
             memberProfileVault = get(),
+            rejoinFloors = get(),
         )
     }
+
+    single { RejoinFloors(store = VaultRejoinFloorStore(vault = get(named("vault"))), groupDao = get()) }
+        .bind<SessionKeeper>()
 
     single {
         GroupMembershipChanger(

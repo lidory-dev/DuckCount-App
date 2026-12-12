@@ -274,6 +274,65 @@ class GroupSyncRejoinTest {
         assertEquals(rowsOf(ALICE, BOB, DAVE), bobDevice.memberRows())
     }
 
+    /**
+     * This device saw the group reach an epoch past the one the server serves a GroupInfo of before
+     * the log-out: a GroupInfo of an epoch that ended, replayed, is not rejoined from.
+     */
+    @Test
+    fun `a GroupInfo below the floor kept at the log-out is not rejoined from`() = runBlocking<Unit> {
+        val bobBack = loggedBackIn(bob, pinned = listOf(alice), contacts = setOf(ALICE))
+
+        bobBack.floors[GROUP] = RejoinFloor(minEpoch = FIRST_KEY_GENERATION + 1, removedMembers = emptySet())
+
+        bobBack.sync()
+        aliceDevice.sync()
+
+        bobBack.sync()
+
+        assertTrue(server.rejoins.isEmpty())
+        assertNull(bobBack.group().mlsGroupId)
+        assertFalse(bobBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
+    }
+
+    /**
+     * Carol was removed before Bob's log-out, as his device saw: a tree the server serves holding her
+     * again, listed as departed, is not rejoined from, as she could have made it of the state she kept.
+     */
+    @Test
+    fun `a GroupInfo holding a member removed before the log-out is not rejoined from`() = runBlocking<Unit> {
+        val bobBack = loggedBackIn(bob, pinned = listOf(alice), contacts = setOf(ALICE))
+
+        bobBack.floors[GROUP] = RejoinFloor(minEpoch = 0, removedMembers = setOf(CAROL))
+        server.departs(CAROL)
+
+        bobBack.sync()
+        aliceDevice.sync()
+
+        bobBack.sync()
+
+        assertTrue(server.rejoins.isEmpty())
+        assertNull(bobBack.group().mlsGroupId)
+    }
+
+    /**
+     * Carol was removed before Bob's log-out, and is listed as a member again: the creator may have
+     * added her back meanwhile, and the rejoin is not held to her removal.
+     */
+    @Test
+    fun `a member listed again is not held to a removal kept at the log-out`() = runBlocking<Unit> {
+        val bobBack = loggedBackIn(bob, pinned = listOf(alice), contacts = setOf(ALICE))
+
+        bobBack.floors[GROUP] = RejoinFloor(minEpoch = FIRST_KEY_GENERATION, removedMembers = setOf(CAROL))
+
+        bobBack.sync()
+        aliceDevice.sync()
+
+        assertNull(bobBack.sync().failure)
+
+        assertEquals(1, server.rejoins.size)
+        assertEquals(2L, bobBack.group().keyGeneration)
+    }
+
     /** Any member rejoins, not only the owner: Bob, from Alice's GroupInfo, the one his device pinned. */
     @Test
     fun `a restored member rejoins from the owner's GroupInfo`() = runBlocking<Unit> {
@@ -1077,6 +1136,9 @@ class GroupSyncRejoinTest {
         /** What the vault holds of the groups' members, or null when it cannot be read. */
         var vaultBook: MemberProfileBook? = MemberProfileBook.EMPTY
 
+        /** What this device kept of each group as its last session ended, see [RejoinFloors]. */
+        val floors = mutableMapOf<String, RejoinFloor>()
+
         var failsSave = false
         var failsStorageWithSave = false
         var diesBeforeSend = false
@@ -1144,6 +1206,7 @@ class GroupSyncRejoinTest {
             client = { Result.Success(client) },
             keyCopySealer = keyCopies::readSealer,
             memberProfileBook = { vaultBook?.let { Result.Success(it) } ?: Result.Error(VaultError.Network(NetworkError.UNREACHABLE)) },
+            rejoinFloorOf = { floors[it] },
             groupsMissingSignatureKeys = {
                 groups.values.filter { !it.isLeft && it.mlsGroupId != null && signatureKeys.isEmpty() }
             },

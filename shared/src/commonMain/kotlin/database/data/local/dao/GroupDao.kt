@@ -296,6 +296,14 @@ interface GroupDao {
     suspend fun getMemberUuids(groupUuid: String): List<String>
 
     /**
+     * Whom the trees this device held of the group [groupUuid] named, see
+     * [GroupMemberSignatureKeyEntity]: its members, and those a Commit took out since, whose keys
+     * stay.
+     */
+    @Query("SELECT userUuid FROM GroupMemberSignatureKeyEntity WHERE groupUuid = :groupUuid")
+    suspend fun getSignedMemberUuids(groupUuid: String): List<String>
+
+    /**
      * Records that the user is no longer a member of the group [uuid], removed by its creator or
      * left, see [GroupEntity.isLeft].
      */
