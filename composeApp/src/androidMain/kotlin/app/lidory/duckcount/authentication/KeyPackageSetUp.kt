@@ -14,7 +14,8 @@ private const val TAG = "KeyPackageSetUp"
  * should have put them up could not, see [KeyPackageRepository.publishIfDue].
  *
  * Runs whenever the dashboard is shown, which right after a failed login is the next chance,
- * though the repository tries only once per launch. Costs one read of the vault when nothing
+ * though the repository tries again only an hour after a try that failed, and prunes the key
+ * packages no Welcome can need any more at most daily. Costs one read of the vault when nothing
  * is due.
  */
 @Composable

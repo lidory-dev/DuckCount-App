@@ -308,9 +308,10 @@ internal suspend fun MlsClient.deleteGroupOf(mlsGroupId: ByteArray) {
 
 /**
  * Deletes the secrets of the user's key packages that expired long enough ago that no
- * Welcome can still need them, see [MlsClient.pruneKeyPackages].
+ * Welcome can still need them, and of the last-resort ones retired long enough ago, see
+ * [MlsClient.pruneKeyPackages].
  *
- * A failure is not reported: whatever is not deleted now, the next publication deletes.
+ * A failure is not reported: whatever is not deleted now, the next prune deletes.
  */
 internal suspend fun MlsClient.pruneKeyPackagesQuietly() {
     withContext(Dispatchers.IO) {
