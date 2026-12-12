@@ -303,10 +303,12 @@ class GroupSyncRejoinTest {
 
     /**
      * Another member's Commit got there first: the state the rejoin was built in is deleted and the
-     * rejoin dropped, and the next pass rejoins anew, with a nonce of its own.
+     * rejoin dropped. The deletion holds the group's next rejoin to the epoch that Commit made, see
+     * [uniffi.lib_duckcount.MlsClient.rejoinGroup], so a GroupInfo of the epoch the refusal ended,
+     * which this test's server still serves, is not rejoined from again.
      */
     @Test
-    fun `a rejoin refused for its epoch is forgotten and the next pass rejoins anew`() = runBlocking<Unit> {
+    fun `a rejoin refused for its epoch is forgotten and not made again from that epoch`() = runBlocking<Unit> {
         val aliceBack = loggedBackIn(alice, pinned = listOf(bob), contacts = setOf(BOB, CAROL))
 
         aliceBack.sync()
@@ -321,14 +323,11 @@ class GroupSyncRejoinTest {
         assertFalse(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
         assertEquals(FIRST_KEY_GENERATION, server.generation)
 
-        assertNull(aliceBack.sync().failure)
+        aliceBack.sync()
 
-        val (first, second) = server.rejoins.map { it.second }
-
-        assertNotEquals(first.nonce, second.nonce)
-        assertContentEquals(creation.mlsGroupId, aliceBack.group().mlsGroupId)
-        assertEquals(2L, aliceBack.group().keyGeneration)
-        assertTrue(aliceBack.pending.isEmpty())
+        assertEquals(1, server.rejoins.size)
+        assertNull(aliceBack.group().mlsGroupId)
+        assertFalse(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
     }
 
     /**
@@ -390,9 +389,12 @@ class GroupSyncRejoinTest {
         assertTrue(aliceBack.pending.isEmpty())
     }
 
-    /** Nothing names a state that was never saved, which is deleted again at once. */
+    /**
+     * Nothing names a state that was never saved, which is left for the next pass's rejoin to replace:
+     * deleted, it would hold that rejoin to the epoch its own Commit makes, see [GroupRejoiner].
+     */
     @Test
-    fun `a rejoin that cannot be saved leaves no state behind`() = runBlocking<Unit> {
+    fun `a rejoin that cannot be saved is replaced by the next pass's`() = runBlocking<Unit> {
         val aliceBack = loggedBackIn(alice, pinned = listOf(bob), contacts = setOf(BOB, CAROL))
 
         aliceBack.sync()
@@ -404,18 +406,26 @@ class GroupSyncRejoinTest {
 
         assertNull(aliceBack.group().mlsGroupId)
         assertTrue(aliceBack.pending.isEmpty())
-        assertFalse(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
+        assertTrue(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
         assertTrue(server.rejoins.isEmpty())
+
+        aliceBack.failsSave = false
+
+        assertNull(aliceBack.sync().failure)
+
+        assertEquals(1, server.rejoins.size)
+        assertContentEquals(creation.mlsGroupId, aliceBack.group().mlsGroupId)
+        assertEquals(2L, aliceBack.group().keyGeneration)
+        assertTrue(aliceBack.pending.isEmpty())
     }
 
     /**
-     * The database fails as the rejoin is saved, and the library's storage, the very same database,
-     * with it, so that the state the rejoin stored is not deleted again either: the next pass deletes
-     * it before anything else, there being nothing left to rejoin from by then, whose rejoin would
-     * have deleted it first. Held, it would refuse every Welcome to the group, see [GroupRejoiner].
+     * The state a rejoin stored and never saved goes once its group is no longer one to rejoin, here
+     * with nobody else left in it: held, it would refuse every Welcome to the group, see
+     * [GroupRejoiner].
      */
     @Test
-    fun `a rejoin state the failing storage kept is deleted by the next pass`() = runBlocking<Unit> {
+    fun `a rejoin state never saved is deleted once its group is no longer rejoined`() = runBlocking<Unit> {
         val store = InMemoryMlsStore()
         val aliceBack = loggedBackIn(alice, pinned = listOf(bob), contacts = setOf(BOB, CAROL), store = store)
 
@@ -432,9 +442,9 @@ class GroupSyncRejoinTest {
 
         assertTrue(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
 
-        server.groupInfos.clear()
+        server.members.retainAll { it == ALICE }
 
-        assertNull(aliceBack.sync().failure)
+        aliceBack.sync()
 
         assertFalse(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
         assertNull(aliceBack.group().mlsGroupId)
@@ -691,7 +701,9 @@ class GroupSyncRejoinTest {
             groupInfo = exported.groupInfo,
             groupUuid = GROUP,
             expectedEpoch = FIRST_KEY_GENERATION,
+            minEpoch = 0,
             expectedMembers = listOf(BOB, CAROL, DAVE),
+            removedMembers = emptyList(),
             vouchedMembers = emptyMap(),
         )
 
@@ -764,7 +776,7 @@ class GroupSyncRejoinTest {
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, BOB, CAROL, DAVE) - client.userUuid(),
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     /**
      * The server as the API holds a group: its current members, those departed, its epoch, the

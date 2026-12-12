@@ -46,7 +46,7 @@ class UnansweredRequestTest {
             expectedGroupUuid = null,
             expectedMembers = listOf(BOB),
             pinMembers = false,
-        )
+        ).mlsGroupId
 
         request.mlsGroupId
     }

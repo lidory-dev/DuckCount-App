@@ -71,7 +71,7 @@ class ContactRequestSenderTest {
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, CAROL),
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     /** The groups this device holds, see `GroupDao.get`. */
     private val groups = mutableMapOf(GROUP to groupOf(GROUP, mlsGroupId = bobGroupId))
@@ -189,7 +189,7 @@ class ContactRequestSenderTest {
             expectedGroupUuid = null,
             expectedMembers = listOf(BOB),
             pinMembers = false,
-        )
+        ).mlsGroupId
 
         val reading = assertIs<ApplicationMessageReading.Read>(
             carol.readApplicationMessage(mlsGroupId = requestGroupId, message = envelope.message),

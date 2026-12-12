@@ -277,7 +277,7 @@ class GroupProfileKeyDeliveryTest {
                 expectedGroupUuid = groupUuid,
                 expectedMembers = listOf(ALICE, BOB),
                 pinMembers = false,
-            )
+            ).mlsGroupId
         }
 
         val bobGroupId = bob.joinGroup(
@@ -285,7 +285,7 @@ class GroupProfileKeyDeliveryTest {
             expectedGroupUuid = groupUuid,
             expectedMembers = listOf(ALICE) + others.map { it.userUuid() },
             pinMembers = false,
-        )
+        ).mlsGroupId
 
         return GroupEntity(
             uuid = groupUuid,

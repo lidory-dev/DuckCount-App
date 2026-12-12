@@ -1811,7 +1811,7 @@ class GroupSyncTest {
             expectedGroupUuid = GROUP,
             expectedMembers = listOf(BOB),
             pinMembers = false,
-        )
+        ).mlsGroupId
     }
 
     private fun welcomeOf(groupUuid: String) = "welcome-$groupUuid"
@@ -1884,7 +1884,7 @@ class GroupSyncTest {
             expectedGroupUuid = GROUP,
             expectedMembers = listOf(assertNotNull(inviterUuid), CAROL),
             pinMembers = false,
-        )
+        ).mlsGroupId
     }.isSuccess
 
     /** Whether Bob's store holds no group at all. */

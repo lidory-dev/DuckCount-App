@@ -359,7 +359,7 @@ class GroupCreatorTest {
                 expectedGroupUuid = groupUuid,
                 expectedMembers = listOf(ALICE, CAROL),
                 pinMembers = false,
-            )
+            ).mlsGroupId
 
             val groupKey = bob.contentKeyIn(mlsGroupId = bobGroupId, groupUuid = groupUuid)
 
@@ -377,7 +377,7 @@ class GroupCreatorTest {
                 expectedGroupUuid = groupUuid,
                 expectedMembers = listOf(ALICE, BOB),
                 pinMembers = false,
-            )
+            ).mlsGroupId
         }
 
     /** Every invitee was a contact of Alice's, and handed her their key as one. */

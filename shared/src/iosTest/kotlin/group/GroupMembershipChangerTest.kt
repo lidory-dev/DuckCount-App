@@ -88,14 +88,14 @@ class GroupMembershipChangerTest {
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, CAROL),
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     private val carolGroupId = carol.joinGroup(
         welcome = creation.welcome,
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, BOB),
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     /** The user UUID the session names, Alice's unless a test says otherwise. */
     private var sessionUuid: String? = ALICE
@@ -378,7 +378,7 @@ class GroupMembershipChangerTest {
                 expectedGroupUuid = GROUP,
                 expectedMembers = inspection.memberUuids,
                 pinMembers = false,
-            )
+            ).mlsGroupId
             val daveKey = dave.contentKeyIn(mlsGroupId = daveGroupId, groupUuid = GROUP)
 
             assertEquals(setOf(ALICE, BOB, CAROL, DAVE), dave.membersOf(daveGroupId))
@@ -725,7 +725,7 @@ class GroupMembershipChangerTest {
             expectedGroupUuid = GROUP,
             expectedMembers = listOf(ALICE, BOB),
             pinMembers = false,
-        )
+        ).mlsGroupId
         val daveKeys = mutableMapOf(3L to dave.contentKeyIn(mlsGroupId = daveGroupId, groupUuid = GROUP))
         val daveGroup = groups.getValue(GROUP).copy(mlsGroupId = daveGroupId)
         val chain = GroupKeyChain(

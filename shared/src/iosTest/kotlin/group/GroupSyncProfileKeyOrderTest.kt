@@ -349,7 +349,7 @@ class GroupSyncProfileKeyOrderTest {
             expectedGroupUuid = groupUuid,
             expectedMembers = listOf(ALICE, CAROL),
             pinMembers = false,
-        )
+        ).mlsGroupId
 
         return post(groupUuid, sender = ALICE, ciphertext = creation.welcome)
     }

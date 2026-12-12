@@ -734,7 +734,7 @@ class GroupSyncProfileKeysTest {
             expectedGroupUuid = GROUP,
             expectedMembers = otherMembers,
             pinMembers = false,
-        )
+        ).mlsGroupId
 
     /** The keys Alice holds of [memberUuids]. */
     private fun aliceHoldsOf(memberUuids: List<String>): Map<String, ByteArray> =
@@ -795,7 +795,7 @@ class GroupSyncProfileKeysTest {
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, BOB),
         pinMembers = false,
-    ).also { carolGroupId = it }
+    ).mlsGroupId.also { carolGroupId = it }
 
     private fun aliceGroup() = assertNotNull(aliceGroupId)
 }

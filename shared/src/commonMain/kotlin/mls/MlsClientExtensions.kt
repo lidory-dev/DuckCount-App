@@ -412,12 +412,17 @@ internal suspend fun MlsClient.joinGroupOf(
             expectedGroupUuid = groupUuid,
             expectedMembers = expectedMembers,
             pinMembers = false,
-        )
+        ).mlsGroupId
     }
 
 /**
  * Joins the group [welcome] was sealed for, and returns its id, pinning [peerUuid] when
  * [pinPeer] says this device already trusts them, and leaving that to [pinPeerIn] otherwise.
+ *
+ * A join that pins stores the group before it writes the pin, see [MlsClient.joinGroup], so its
+ * storage failing can leave the group joined and its Welcome spent, refused ever after. Its id is
+ * read from the Welcome first, see [MlsClient.inspectWelcome], and such a join is recovered under
+ * it, the peer pinned from the group as [pinPeerIn] does.
  *
  * [peerUuid] is who the server says sent the Welcome, which it knows from their session.
  * The join is refused unless the group holds exactly the user and [peerUuid], so a
@@ -434,15 +439,30 @@ internal suspend fun MlsClient.joinGroupFrom(
     welcome: ByteArray,
     peerUuid: String,
     pinPeer: Boolean,
-): ByteArray =
-    withContext(Dispatchers.IO) {
-        joinGroup(
-            welcome = welcome,
-            expectedGroupUuid = null,
-            expectedMembers = listOf(peerUuid),
-            pinMembers = pinPeer,
-        )
+): ByteArray {
+    val inspected = if (pinPeer) {
+        withContext(Dispatchers.IO) { inspectWelcome(welcome = welcome, expectedGroupUuid = null).mlsGroupId }
+    } else {
+        null
     }
+
+    return try {
+        withContext(Dispatchers.IO) {
+            joinGroup(
+                welcome = welcome,
+                expectedGroupUuid = null,
+                expectedMembers = listOf(peerUuid),
+                pinMembers = pinPeer,
+            ).mlsGroupId
+        }
+    } catch (exception: MlsException.StorageFailed) {
+        if (inspected == null || !holdsGroup(mlsGroupId = inspected)) throw exception
+
+        pinPeerIn(mlsGroupId = inspected, peerUuid = peerUuid)
+
+        inspected
+    }
+}
 
 /**
  * A GroupInfo of a group of several members this device holds, see [rejoinGroupInfoIn]: [groupInfo],
@@ -475,6 +495,9 @@ internal suspend fun MlsClient.rejoinGroupInfoIn(mlsGroupId: ByteArray): Exporte
  * [MlsException.UntrustedGroupInfo], and is of [groupUuid] and [expectedEpoch], with a tree holding
  * the user, under the signature key this device holds, and exactly [expectedMembers] besides, the
  * members the server lists and those departed whom no Commit removed yet; nothing is deleted then.
+ * Refused too below [minEpoch], or the floor the record of the group's deletion holds, and when the
+ * GroupInfo's signer or anybody its tree holds is among [removedMembers], see [MlsClient.rejoinGroup]:
+ * a GroupInfo of an epoch that ended, replayed, or one a removed member made.
  * Past those checks, whatever this device held of the group is deleted, and the state built stored
  * at once, in the epoch the Commit makes and with nothing pending: mls-rs builds a Commit from
  * outside a group already applied.
@@ -487,7 +510,9 @@ internal suspend fun MlsClient.rejoinGroupOf(
     groupInfo: ByteArray,
     groupUuid: String,
     expectedEpoch: Long,
+    minEpoch: Long,
     expectedMembers: List<String>,
+    removedMembers: List<String>,
     vouchedMembers: Map<String, ByteArray>,
 ): GroupRejoin =
     withContext(Dispatchers.IO) {
@@ -495,7 +520,9 @@ internal suspend fun MlsClient.rejoinGroupOf(
             groupInfo = groupInfo,
             expectedGroupUuid = groupUuid,
             expectedEpoch = expectedEpoch.toULong(),
+            minEpoch = minEpoch.toULong(),
             expectedMembers = expectedMembers,
+            removedMembers = removedMembers,
             vouchedMembers = vouchedMembers.map { (userUuid, signatureKey) ->
                 VouchedMember(userUuid = userUuid, signatureKey = signatureKey)
             },
@@ -524,8 +551,9 @@ internal suspend fun MlsClient.holdsGroup(mlsGroupId: ByteArray): Boolean =
  * Throws [MlsException.IdentityKeyMismatch] when a different identity was pinned for
  * [peerUuid] since.
  */
-internal suspend fun MlsClient.pinPeerIn(mlsGroupId: ByteArray, peerUuid: String) =
+internal suspend fun MlsClient.pinPeerIn(mlsGroupId: ByteArray, peerUuid: String) {
     withGroup(mlsGroupId = mlsGroupId) { it.pinMembers(expectedMembers = listOf(peerUuid)) }
+}
 
 /**
  * Pins [userUuid] to the identity they hold in the group of several members [mlsGroupId], and

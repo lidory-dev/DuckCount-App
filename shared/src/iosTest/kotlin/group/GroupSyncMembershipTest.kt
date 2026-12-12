@@ -1966,7 +1966,7 @@ class GroupSyncMembershipTest {
         expectedGroupUuid = GROUP,
         expectedMembers = listOf(ALICE, BOB),
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     private suspend fun bobRoster() = bob.rosterOf(mlsGroupId = bobGroup())
 

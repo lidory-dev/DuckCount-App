@@ -54,7 +54,7 @@ class DirectMessageSyncTest {
             expectedGroupUuid = GROUP,
             expectedMembers = listOf(ALICE, CAROL),
             pinMembers = false,
-        )
+        ).mlsGroupId
     }
 
     private val acknowledged = mutableListOf<String>()

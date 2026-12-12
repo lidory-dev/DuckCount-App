@@ -153,14 +153,16 @@ class GroupRejoiner internal constructor(
     )
 
     /**
-     * The MLS groups a rejoin stored, and could not delete again once making its keys, or saving
-     * it, failed, see [attempt]: the database names none of them, so nothing else would ever delete
-     * them, and the state of one held would refuse every Welcome to its group, the creator's adding
-     * the user back once they removed them included, see [GroupSync]. Deleted again by every pass
-     * until they are, before anything else, see [deleteUndeleted], for as long as the process lives.
-     * Only touched under [withGroupsLock].
+     * The MLS group a rejoin stored and never sent, making its keys or saving it having failed, see
+     * [attempt], by the UUID of its group. The database names none of them, and the state of one held
+     * would refuse every Welcome to its group, the creator's adding the user back once they removed
+     * them included, see [GroupSync]. Left for the next rejoin of its group to replace, see
+     * [MlsClient.rejoinGroup]: deleted, it would hold that rejoin to the epoch its own Commit makes,
+     * which the server never took. Deleted by the first pass in which its group is no longer one to
+     * rejoin, see [deleteUndeleted], for as long as the process lives. Only touched under
+     * [withGroupsLock].
      */
-    private val undeleted = mutableListOf<ByteArray>()
+    private val undeleted = mutableMapOf<String, ByteArray>()
 
     /**
      * Rejoins every group brought back after a log-out that the server lists in [listings], by UUID,
@@ -213,7 +215,11 @@ class GroupRejoiner internal constructor(
         }
 
         // Before any group is rejoined, which builds anew in the same id.
-        var failure: GroupSyncError? = deleteUndeleted(client = client, stored = stored)
+        var failure: GroupSyncError? = deleteUndeleted(
+            client = client,
+            stored = stored,
+            rejoining = restored.mapTo(HashSet()) { it.uuid },
+        )
 
         val pending = mutableSetOf<String>()
         val unanswered = mutableSetOf<String>()
@@ -274,22 +280,31 @@ class GroupRejoiner internal constructor(
     }
 
     /**
-     * Deletes again every MLS group of [undeleted] that no group this device holds, [stored], names,
-     * and returns what kept one from being deleted, which is left for the next pass. One a group
-     * names now was rejoined, or joined, since, the library deleting it first and building anew in
-     * its id: that group's own state, which is not this pass's to delete.
+     * Deletes every MLS group of [undeleted] that no group this device holds, [stored], names, and
+     * whose group is not one this pass rejoins, [rejoining], and returns what kept one from being
+     * deleted, which is left for the next pass. One a group names now was rejoined, or joined, since,
+     * the library deleting it first and building anew in its id: that group's own state, which is not
+     * this pass's to delete. One of a group this pass rejoins is left for that rejoin to replace.
      */
-    private suspend fun deleteUndeleted(client: MlsClient, stored: List<GroupEntity>): GroupSyncError? {
+    private suspend fun deleteUndeleted(
+        client: MlsClient,
+        stored: List<GroupEntity>,
+        rejoining: Set<String>,
+    ): GroupSyncError? {
         if (undeleted.isEmpty()) return null
 
-        val stillHeld = undeleted.filterNot { mlsGroupId ->
-            stored.any { it.mlsGroupId?.contentEquals(mlsGroupId) == true } || client.deletes(mlsGroupId = mlsGroupId)
+        var failure: GroupSyncError? = null
+
+        for ((groupUuid, mlsGroupId) in undeleted.toList()) {
+            when {
+                stored.any { it.mlsGroupId?.contentEquals(mlsGroupId) == true } -> undeleted -= groupUuid
+                groupUuid in rejoining -> Unit
+                client.deletes(mlsGroupId = mlsGroupId) -> undeleted -= groupUuid
+                else -> failure = GroupSyncError.Storage
+            }
         }
 
-        undeleted.clear()
-        undeleted += stillHeld
-
-        return if (stillHeld.isEmpty()) null else GroupSyncError.Storage
+        return failure
     }
 
     /**
@@ -390,9 +405,9 @@ class GroupRejoiner internal constructor(
      * Built and saved under [withGroupJoinLock], so that no direct message is read in the group
      * while the library holds its state and the database does not name it, see
      * [message.DirectMessageSync], and sent once the database does. A state that could not be saved,
-     * or whose keys could not be made, is deleted again: nothing would ever send it, and nothing
-     * names it. Should the deletion fail too, the user's storage failing for both, it is kept for the
-     * next pass to delete, see [undeleted]. Not cancellable, which the caller sees to.
+     * or whose keys could not be made, is left for the next rejoin of the group to replace, see
+     * [undeleted]: nothing would ever send it, and nothing names it. Not cancellable, which the caller
+     * sees to.
      */
     private suspend fun attempt(
         client: MlsClient,
@@ -410,7 +425,9 @@ class GroupRejoiner internal constructor(
                     groupInfo = groupInfo,
                     groupUuid = group.uuid,
                     expectedEpoch = epoch,
+                    minEpoch = 0,
                     expectedMembers = expectedMembers,
+                    removedMembers = emptyList(),
                     vouchedMembers = vouchedMembers,
                 )
             } catch (exception: MlsException) {
@@ -429,7 +446,7 @@ class GroupRejoiner internal constructor(
                 is Result.Success -> made.data
 
                 is Result.Error -> {
-                    deleteAgain(client = client, mlsGroupId = rejoin.mlsGroupId)
+                    undeleted[group.uuid] = rejoin.mlsGroupId
 
                     return@withGroupJoinLock Attempt.Failed(failure = made.error)
                 }
@@ -438,7 +455,7 @@ class GroupRejoiner internal constructor(
             try {
                 saveRejoin(rejoin.mlsGroupId, change.toEntity())
             } catch (_: Exception) {
-                deleteAgain(client = client, mlsGroupId = rejoin.mlsGroupId)
+                undeleted[group.uuid] = rejoin.mlsGroupId
 
                 return@withGroupJoinLock Attempt.Failed(failure = GroupSyncError.Storage)
             }
@@ -506,14 +523,6 @@ class GroupRejoiner internal constructor(
                 commitEpoch = key.epoch - 1,
             ),
         )
-    }
-
-    /**
-     * Deletes again [mlsGroupId], the MLS group a rejoin just stored that the database is not to
-     * name, see [attempt], or keeps it for the next pass to, see [undeleted].
-     */
-    private suspend fun deleteAgain(client: MlsClient, mlsGroupId: ByteArray) {
-        if (!client.deletes(mlsGroupId = mlsGroupId)) undeleted += mlsGroupId
     }
 
     /**

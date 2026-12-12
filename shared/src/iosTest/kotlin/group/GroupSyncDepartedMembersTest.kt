@@ -862,7 +862,7 @@ class GroupSyncDepartedMembersTest {
         expectedGroupUuid = GROUP,
         expectedMembers = others,
         pinMembers = false,
-    )
+    ).mlsGroupId
 
     /** Has Dave's device remove [userUuid], who departed, and the server take it, ahead of anybody's. */
     private suspend fun daveRemovesDeparted(userUuid: String) {
