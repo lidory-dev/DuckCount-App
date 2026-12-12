@@ -48,6 +48,9 @@ enum class ExpenseWriteFailure {
     /** The expense's group waits for its owner to come online. */
     AWAITING_OWNER,
 
+    /** The expense's group, rejoined after a log-in, waits for a member to confirm it. */
+    AWAITING_CONFIRMATION,
+
     /** The server took too many changes from the user. */
     RATE_LIMITED,
 
@@ -204,7 +207,8 @@ internal fun OneTimeExpenseHistoryError.toHistoryFailure(isOnline: Boolean): Exp
  * Why a group expense write failed, as Android's `GroupExpenseWriteError.toExpenseWriteError` tells
  * it: the identity, where being offline shows first, as for a one-time expense; another member's
  * edit made first, a group the user is no longer in, a creation the group waits on, the server's
- * limit and a group waiting for its owner each with their own wording; an expense that had every
+ * limit, a group waiting for its owner and one waiting for a member to confirm it each with their
+ * own wording; an expense that had every
  * edit it takes as a one-time expense's; and what the screens never offer as unknown.
  */
 internal fun GroupExpenseWriteError.toWriteFailure(isOnline: Boolean): ExpenseWriteFailure =
@@ -224,6 +228,8 @@ internal fun GroupExpenseWriteError.toWriteFailure(isOnline: Boolean): ExpenseWr
         GroupExpenseWriteError.CreationPending -> ExpenseWriteFailure.CREATION_PENDING
 
         GroupExpenseWriteError.AwaitingOwner -> ExpenseWriteFailure.AWAITING_OWNER
+
+        GroupExpenseWriteError.AwaitingConfirmation -> ExpenseWriteFailure.AWAITING_CONFIRMATION
 
         is GroupExpenseWriteError.RateLimited -> ExpenseWriteFailure.RATE_LIMITED
 

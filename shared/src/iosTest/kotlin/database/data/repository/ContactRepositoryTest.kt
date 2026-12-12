@@ -1060,4 +1060,5 @@ private object NoLocalData : LocalDataDao {
     override suspend fun deleteChangeFeeds() = error("Not used here")
     override suspend fun deleteMlsRecords() = error("Not used here")
     override suspend fun deleteMemberProfiles() = error("Not used here")
+    override suspend fun deleteRejoinConfirmations() = error("Not used here")
 }

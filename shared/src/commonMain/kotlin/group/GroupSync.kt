@@ -12,6 +12,7 @@ import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import database.data.repository.ContactRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -27,6 +28,7 @@ import mls.deleteGroupOf
 import mls.deleteGroupQuietly
 import mls.epochKeyIn
 import mls.inspectGroupWelcome
+import mls.isRejoinCommit
 import mls.isRetryable
 import mls.joinGroupOf
 import mls.pinnedSignatureKeyFor
@@ -287,6 +289,8 @@ class GroupSyncPass(
  * [hasPendingChange] is [GroupDao.hasChangeOnServer], [hasPendingCreation] is
  * [GroupDao.hasPendingCreation], [markDeleted] is [GroupDao.markDeleted], [isBlocked] is
  * [IdentityConflictDao.isBlocked], [setHandedProfileKey] is [GroupDao.setHandedProfileKeyHash],
+ * [rejoinConfirmation] and [confirmRejoin] are [GroupDao.getRejoinConfirmation] and
+ * [GroupDao.deleteRejoinConfirmation],
  * [takeOwnerKey], [fillGap], [restoreMemberProfiles], [readMemberNames] and [backUpMemberProfiles]
  * are [MemberProfileRepository.takeOwnerKey], [MemberProfileRepository.fillGap],
  * [MemberProfileRepository.restore], [MemberProfileRepository.readNames] and
@@ -356,6 +360,8 @@ class GroupSync internal constructor(
     private val markDeleted: suspend (groupUuid: String) -> Unit,
     private val isBlocked: suspend (userUuid: String) -> Boolean,
     private val setHandedProfileKey: suspend (groupUuid: String, handedProfileKeyHash: String?) -> Unit,
+    private val rejoinConfirmation: suspend (groupUuid: String) -> RejoinConfirmationEntity? = { null },
+    private val confirmRejoin: suspend (groupUuid: String) -> Unit = {},
     private val takeOwnerKey: suspend (
         userUuid: String,
         profileEncryptionKey: ByteArray,
@@ -444,6 +450,8 @@ class GroupSync internal constructor(
         setHandedProfileKey = { groupUuid, handedProfileKeyHash ->
             groupDao.setHandedProfileKeyHash(uuid = groupUuid, handedProfileKeyHash = handedProfileKeyHash)
         },
+        rejoinConfirmation = groupDao::getRejoinConfirmation,
+        confirmRejoin = groupDao::deleteRejoinConfirmation,
         takeOwnerKey = memberProfileRepository::takeOwnerKey,
         fillGap = memberProfileRepository::fillGap,
         restoreMemberProfiles = memberProfileRepository::restore,
@@ -913,6 +921,8 @@ class GroupSync internal constructor(
                 handedOver = reading.profileKeys,
                 memberUuids = reading.memberUuidsSeen,
             )
+
+            answerRejoins(group = group, reading = reading)
         }
 
         // Recorded as not backed up, for its copy to go up at the end of the pass, see
@@ -1073,6 +1083,22 @@ class GroupSync internal constructor(
     }
 
     /**
+     * Acts on whom [reading], what was read in [group], heard from, see [GroupReading.heardFrom]: one
+     * whose word confirms the group, rejoined by this device after a log-out, confirms it, see
+     * [RejoinConfirmationEntity]. And on whom it read rejoin it, see [GroupReading.rejoinedBy]: the
+     * key to the user's profile is owed to the group anew, for [GroupProfileKeyDelivery] to post it
+     * in this pass, which is how the device that rejoined hears from this one, and takes the group for
+     * the one its members are in, see [confirmersOf].
+     */
+    private suspend fun answerRejoins(group: GroupEntity, reading: GroupReading) {
+        if (reading.rejoinedBy.isNotEmpty()) setHandedProfileKey(group.uuid, null)
+
+        if (reading.heardFrom.isEmpty()) return
+
+        if (rejoinConfirmation(group.uuid)?.isConfirmedBy(reading.heardFrom) == true) confirmRejoin(group.uuid)
+    }
+
+    /**
      * Reads [messages], waiting for the user in the MLS group [mlsGroupId], the one the server holds
      * as [groupUuid], whose creator is [creatorUuid] and whose members are [memberUuids] before the
      * first of them, one after the other in the order the server lists them, see [read]: up to a
@@ -1094,6 +1120,9 @@ class GroupSync internal constructor(
         val groupKeys = mutableListOf<EpochKey>()
         val profileKeys = mutableListOf<ProfileKeyHandover>()
         val refused = mutableListOf<RefusedCommit>()
+        val heardFrom = mutableSetOf<String>()
+        val rejoinedBy = mutableSetOf<String>()
+        var membersBefore = memberUuids.toSet()
 
         fun readingOf(isRemoved: Boolean, removerUuid: String?, failure: GroupSyncError?) = GroupReading(
             handled = handled,
@@ -1103,6 +1132,8 @@ class GroupSync internal constructor(
             groupKeys = groupKeys,
             profileKeys = profileKeys,
             refused = refused,
+            heardFrom = heardFrom,
+            rejoinedBy = rejoinedBy,
             isRemoved = isRemoved,
             removerUuid = removerUuid,
             failure = failure,
@@ -1115,12 +1146,24 @@ class GroupSync internal constructor(
                 groupUuid = groupUuid,
                 creatorUuid = creatorUuid,
                 message = message,
+                heard = { heardFrom += it },
             )
 
             when (reading) {
                 is GroupMessageReading.Committed -> {
                     val memberUuidsAfter = reading.members.map { it.userUuid }
 
+                    // A rejoin, or an update, leaves the members as they were, and says nothing of
+                    // whose group this is, see confirmersOf.
+                    reading.committerUuid?.let { committerUuid ->
+                        if (reading.isRejoin) {
+                            rejoinedBy += committerUuid
+                        } else if (memberUuidsAfter.toSet() != membersBefore) {
+                            heardFrom += committerUuid
+                        }
+                    }
+
+                    membersBefore = memberUuidsAfter.toSet()
                     membersAfter = memberUuidsAfter
                     membersSeen += memberUuidsAfter
                     reading.members.forEach { signatureKeys[it.userUuid] = it.signatureKey }
@@ -1163,7 +1206,8 @@ class GroupSync internal constructor(
      * that every member's device decides alike. The creator's application messages hand over the
      * keys to every member's profile, see [profileKeysOf]. Any member can send one, and the one
      * thing taken from anybody else is the key to their own profile, see [ownProfileKeyUpdateOf]:
-     * whatever else they send, or the creator sends, is of no use to the user.
+     * whatever else they send, or the creator sends, is of no use to the user. Whoever sent an
+     * application message read is passed to [heard], whatever it says, see [GroupReading.heardFrom].
      */
     private suspend fun read(
         client: MlsClient,
@@ -1171,6 +1215,7 @@ class GroupSync internal constructor(
         groupUuid: String,
         creatorUuid: String,
         message: GroupMessageDto,
+        heard: (senderUuid: String) -> Unit,
     ): GroupMessageReading {
         // The server stores a message without reading it, so this is whatever its sender posted.
         val ciphertext = runCatching { Base64.Default.decode(message.ciphertext) }.getOrNull()
@@ -1199,11 +1244,16 @@ class GroupSync internal constructor(
                     groupKey = checkNotNull(processed.keyAfterCommit) {
                         "The key is derived after every Commit keeping the user in the group."
                     },
+                    committerUuid = content.committerUserUuid,
+                    isRejoin = isRejoinCommit(message = ciphertext),
                 )
             }
 
-            is ProcessedMessage.ApplicationMessage ->
+            is ProcessedMessage.ApplicationMessage -> {
+                heard(content.senderUserUuid)
+
                 readingOf(message = content, creatorUuid = creatorUuid, sentAt = message.sentAt())
+            }
 
             // No Proposal gets this far, see processGroupMessageIn, and what is left carries nothing.
             is ProcessedMessage.Proposal, ProcessedMessage.Ignored -> GroupMessageReading.Ignored
@@ -2547,9 +2597,15 @@ private sealed interface GroupMessageReading {
 
     /**
      * A Commit the group's policy takes, applied: the group now holds [members], the user among
-     * them, as its tree holds them, and is in the epoch whose key is [groupKey].
+     * them, as its tree holds them, and is in the epoch whose key is [groupKey]. Made by
+     * [committerUuid], who rejoined the group with it when [isRejoin], see [isRejoinCommit].
      */
-    class Committed(val members: List<MemberInfo>, val groupKey: EpochKey) : GroupMessageReading
+    class Committed(
+        val members: List<MemberInfo>,
+        val groupKey: EpochKey,
+        val committerUuid: String?,
+        val isRejoin: Boolean,
+    ) : GroupMessageReading
 
     /**
      * A Commit removing the user, made by [removerUuid], after which the group cannot be read in.
@@ -2631,6 +2687,15 @@ private class GroupReading(
 
     /** Every Commit refused for good, in the order read, see [GroupMessageReading.RefusedCommit]. */
     val refused: List<RefusedCommit>,
+
+    /**
+     * Every member who sent an application message read, or made a Commit read that changed the
+     * members: whose word a group rejoined after a log-out is confirmed by, see [confirmersOf].
+     */
+    val heardFrom: Set<String>,
+
+    /** Every member who rejoined the group with a Commit read, see [GroupMessageReading.Committed.isRejoin]. */
+    val rejoinedBy: Set<String>,
 
     /** Whether a Commit removed the user, the last message read then. */
     val isRemoved: Boolean,

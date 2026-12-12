@@ -19,6 +19,9 @@ public enum GroupFailure: Error, Hashable, Sendable {
     /// The group waits for its owner to come online before taking this.
     case awaitingOwner
 
+    /// The group, rejoined after a log-in, waits for a member to confirm it before taking this.
+    case awaitingConfirmation
+
     case unknown
 }
 

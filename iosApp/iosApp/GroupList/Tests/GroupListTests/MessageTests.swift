@@ -3,7 +3,9 @@ import Testing
 
 @testable import GroupList
 
-private let failures: [GroupFailure] = [.noInternet, .timeout, .serverUnreachable, .groupLeft, .rateLimited, .awaitingOwner, .unknown]
+private let failures: [GroupFailure] = [
+    .noInternet, .timeout, .serverUnreachable, .groupLeft, .rateLimited, .awaitingOwner, .awaitingConfirmation, .unknown,
+]
 private let refusals: [MemberRefusal] = [.notContacts, .identityChanged, .unreachable, .deleted]
 
 /// What the group screens say of each failure, as Android's `model/*MessageTest`s say it: each
@@ -19,6 +21,10 @@ struct MessageTests {
         #expect(
             GroupFailure.awaitingOwner.message
                 == String(localized: "The group is waiting for its owner to come online, please try again later", bundle: .module)
+        )
+        #expect(
+            GroupFailure.awaitingConfirmation.message
+                == String(localized: "The group is being confirmed by its members after your sign-in, please try again in a minute", bundle: .module)
         )
         #expect(GroupFailure.unknown.message == String(localized: "Something went wrong, please try again", bundle: .module))
     }

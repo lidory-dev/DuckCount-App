@@ -48,6 +48,14 @@ sealed interface GroupEditError : Error {
     data object ChangePending : GroupEditError
 
     /**
+     * The group was rejoined after a log-out and no member it trusts has been heard in it since, see
+     * [database.data.local.entity.RejoinConfirmationEntity]: nothing new goes into it until one is,
+     * which their devices see to as they read the rejoin, usually within a minute. Nothing was
+     * written.
+     */
+    data object AwaitingConfirmation : GroupEditError
+
+    /**
      * The server takes the group's information under a newer generation of its key than this device
      * holds, and syncing the group did not bring it: a Commit this device could not read yet, or
      * one it refused, which the user's device replaces once it can, see [GroupSync], or a group

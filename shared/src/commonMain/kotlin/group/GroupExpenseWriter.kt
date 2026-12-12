@@ -96,6 +96,7 @@ class GroupExpenseWriter internal constructor(
     private val userUuid: () -> String?,
     private val group: suspend (groupUuid: String) -> GroupEntity?,
     private val hasPendingCreation: suspend (groupUuid: String) -> Boolean,
+    private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean = { false },
     private val shown: suspend (groupUuid: String, expenseUuid: String) -> ExpenseWithBeneficiariesEntity?,
     private val store: suspend (
         groupUuid: String,
@@ -133,6 +134,7 @@ class GroupExpenseWriter internal constructor(
         userUuid = ::getAuthenticatedUserUuid,
         group = groupDao::get,
         hasPendingCreation = groupDao::hasPendingCreation,
+        isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
         shown = expenseDao::getGroupExpense,
         store = expenseDao::storeGroupExpenses,
         storeDeletions = expenseDao::storeGroupExpenseDeletions,
@@ -329,12 +331,22 @@ class GroupExpenseWriter internal constructor(
 
     /**
      * The group [groupUuid] as this device holds it, when something may be written in it: the user
-     * is still in it, and its creation is not waiting on the server.
+     * is still in it, its creation is not waiting on the server, and a rejoin of it after a log-out
+     * is not waiting on its members, see [GroupExpenseWriteError.AwaitingConfirmation], which the
+     * groups are synced for first, a member's answer reading as nothing else would have it read.
      */
     private suspend fun writable(groupUuid: String): Result<GroupEntity, GroupExpenseWriteError> {
         val held = group(groupUuid)?.takeIf { !it.isLeft } ?: return Result.Error(GroupExpenseWriteError.NotMember)
 
         if (hasPendingCreation(groupUuid)) return Result.Error(GroupExpenseWriteError.CreationPending)
+
+        if (isAwaitingConfirmation(groupUuid)) {
+            syncGroups()
+
+            if (isAwaitingConfirmation(groupUuid)) return Result.Error(GroupExpenseWriteError.AwaitingConfirmation)
+
+            return writable(groupUuid = groupUuid)
+        }
 
         return Result.Success(held)
     }

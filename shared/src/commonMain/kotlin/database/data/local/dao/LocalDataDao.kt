@@ -51,6 +51,7 @@ interface LocalDataDao {
         deleteChangeFeeds()
         deleteMlsRecords()
         deleteMemberProfiles()
+        deleteRejoinConfirmations()
     }
 
     @Query("DELETE FROM UserEntity")
@@ -151,4 +152,7 @@ interface LocalDataDao {
 
     @Query("DELETE FROM MemberProfileEntity")
     suspend fun deleteMemberProfiles()
+
+    @Query("DELETE FROM RejoinConfirmationEntity")
+    suspend fun deleteRejoinConfirmations()
 }

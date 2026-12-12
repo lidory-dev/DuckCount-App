@@ -58,6 +58,19 @@ class LocalDataDaoTest {
      * Who the user blocked belongs to the account signed in: the next account to sign in has
      * blocked nobody, and gets its own blocks back from its vault.
      */
+    /**
+     * A group waiting on its members to confirm a rejoin is rejoined anew by the next log-in, see
+     * `group.GroupRejoiner`: nothing of the wait is left for it.
+     */
+    @Test
+    fun `a log-out wipes the rejoins waiting to be confirmed`() = runBlocking<Unit> {
+        val wiped = Wiped()
+
+        wiped.deleteAll()
+
+        assertTrue("RejoinConfirmationEntity" in wiped.tables, "left behind: ${wiped.tables}")
+    }
+
     @Test
     fun `a log-out wipes who the user blocked`() = runBlocking<Unit> {
         val wiped = Wiped()
@@ -105,4 +118,5 @@ private class Wiped : LocalDataDao {
     override suspend fun deleteChangeFeeds() { tables += "ChangeFeedEntity" }
     override suspend fun deleteMlsRecords() { tables += "MlsRecordEntity" }
     override suspend fun deleteMemberProfiles() { tables += "MemberProfileEntity" }
+    override suspend fun deleteRejoinConfirmations() { tables += "RejoinConfirmationEntity" }
 }

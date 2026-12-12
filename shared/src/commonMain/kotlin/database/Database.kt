@@ -56,6 +56,7 @@ import database.data.local.entity.PendingExpenseKeyEntity
 import database.data.local.entity.PendingGroupCreationEntity
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.data.local.entity.PendingProfileKeyEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import database.data.local.entity.ProfileKeyRequestBudgetEntity
 import database.data.local.entity.UnreadableGroupExpenseEntity
 import database.data.local.entity.UnverifiedExpenseKeyEntity
@@ -102,12 +103,15 @@ import org.koin.mp.KoinPlatform.getKoin
         ChangeFeedEntity::class,
         MlsRecordEntity::class,
         MemberProfileEntity::class,
+        RejoinConfirmationEntity::class,
     ],
     // What each version adds, the one before it being what a released build may still hold, see
-    // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`.
-    version = 2,
+    // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
+    // 3, `RejoinConfirmationEntity`.
+    version = 3,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)

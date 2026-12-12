@@ -6,6 +6,7 @@ import database.AppDatabase
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.PendingGroupCreationEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import database.withInMemoryDatabase
 import kotlinx.coroutines.runBlocking
 import mls.InMemoryMlsStore
@@ -99,6 +100,7 @@ class GroupExpenseWriterTest {
             userUuid = { ALICE },
             group = database.groupDao::get,
             hasPendingCreation = database.groupDao::hasPendingCreation,
+            isAwaitingConfirmation = database.groupDao::isAwaitingConfirmation,
             shown = database.expenseDao::getGroupExpense,
             store = database.expenseDao::storeGroupExpenses,
             storeDeletions = database.expenseDao::storeGroupExpenseDeletions,
@@ -1179,6 +1181,29 @@ class GroupExpenseWriterTest {
             )
 
             assertTrue(server.creates.isEmpty())
+        }
+    }
+
+    /**
+     * Nothing is written in a group rejoined after a log-out until a member confirmed it: whoever
+     * made a copy of it up would read it, see `group.GroupRejoiner`.
+     */
+    @Test
+    fun `nothing is written in a group whose rejoin waits on its members`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.holdingTheGroup()
+            database.groupDao.upsertRejoinConfirmation(RejoinConfirmationEntity(groupUuid = GROUP, confirmerUuids = BOB))
+
+            assertEquals(
+                Result.Error(GroupExpenseWriteError.AwaitingConfirmation),
+                writerOf(database).create(groupUuid = GROUP, expense = dinner),
+            )
+
+            assertTrue(server.creates.isEmpty())
+
+            database.groupDao.deleteRejoinConfirmation(groupUuid = GROUP)
+
+            assertEquals(Result.Success(Unit), writerOf(database).create(groupUuid = GROUP, expense = dinner))
         }
     }
 

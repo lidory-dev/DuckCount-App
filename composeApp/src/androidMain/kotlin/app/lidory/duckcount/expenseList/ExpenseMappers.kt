@@ -192,6 +192,8 @@ fun GroupExpenseWriteError.toExpenseWriteError(isOnline: Boolean): ExpenseWriteE
 
         GroupExpenseWriteError.AwaitingOwner -> ExpenseWriteError.AWAITING_OWNER
 
+        GroupExpenseWriteError.AwaitingConfirmation -> ExpenseWriteError.AWAITING_CONFIRMATION
+
         is GroupExpenseWriteError.RateLimited -> ExpenseWriteError.RATE_LIMITED
 
         GroupExpenseWriteError.SettlementLocked,

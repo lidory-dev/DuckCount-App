@@ -14,6 +14,7 @@ import database.data.local.entity.GroupMemberSignatureKeyEntity
 import database.data.local.entity.GroupWithMembersEntity
 import database.data.local.entity.PendingGroupCreationEntity
 import database.data.local.entity.PendingMembershipChangeEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import kotlinx.coroutines.flow.Flow
 
 /** Whether a change to the group `:groupUuid` is waiting on the server: its creation, or a change to its members. */
@@ -185,6 +186,7 @@ interface GroupDao {
         deleteMembersOf(groupUuid = groupUuid)
         deleteKeysOf(groupUuid = groupUuid)
         deleteSignatureKeysOf(groupUuid = groupUuid)
+        deleteRejoinConfirmation(groupUuid = groupUuid)
         deleteGroup(uuid = groupUuid)
     }
 
@@ -272,7 +274,8 @@ interface GroupDao {
      * [GroupMemberSignatureKeyEntity], in one transaction: a group listed without its members
      * would show nobody in it, one joined again would show those it had when the user was removed,
      * and one saved without its keys could not read what was sealed under them. The generations
-     * and signature keys it held already stay, but for those read again.
+     * and signature keys it held already stay, but for those read again. A rejoin waiting to be
+     * confirmed goes, see [RejoinConfirmationEntity]: a Welcome its creator wrote let the user in.
      */
     @Transaction
     suspend fun upsertWithMembers(
@@ -281,6 +284,7 @@ interface GroupDao {
         keys: List<GroupKeyEntity>,
         signatureKeys: List<GroupMemberSignatureKeyEntity>,
     ) {
+        deleteRejoinConfirmation(groupUuid = group.uuid)
         upsert(groupEntity = group)
         replaceMembers(groupUuid = group.uuid, members = members)
         upsertKeys(keys = keys)
@@ -351,7 +355,8 @@ interface GroupDao {
      * in, whose MLS group this device holds, whose creator is not blocked, see
      * [IdentityConflictEntity][database.data.local.entity.IdentityConflictEntity], and with no change
      * waiting on the server, its creation or a change to its members, which would leave the post in
-     * an epoch the members are moving past, or in a group the server does not hold yet.
+     * an epoch the members are moving past, or in a group the server does not hold yet. Nor into a
+     * group rejoined that no member confirmed yet, see [RejoinConfirmationEntity].
      */
     @Query(
         """SELECT * FROM GroupEntity
@@ -360,6 +365,7 @@ interface GroupDao {
         AND ownerUuid NOT IN (SELECT peerUuid FROM IdentityConflictEntity)
         AND uuid NOT IN (SELECT groupUuid FROM PendingGroupCreationEntity)
         AND uuid NOT IN (SELECT groupUuid FROM PendingMembershipChangeEntity)
+        AND uuid NOT IN (SELECT groupUuid FROM RejoinConfirmationEntity)
         AND (handedProfileKeyHash IS NULL OR handedProfileKeyHash != :profileKeyHash)""",
     )
     suspend fun getOwedProfileKey(profileKeyHash: String): List<GroupEntity>
@@ -381,12 +387,19 @@ interface GroupDao {
      * [change] from outside it, as that group's, with [change], the rejoin that sends its Commit,
      * see `group.GroupRejoiner`, in one transaction: a group naming its MLS group with no rejoin
      * pending would take a state the server may never hear of for one in step with it, and a rejoin
-     * pending for a group naming none would have every sync find nothing to send it from.
+     * pending for a group naming none would have every sync find nothing to send it from. With
+     * [confirmation], who may confirm the group rejoined, see [RejoinConfirmationEntity]: a group
+     * held with none would be taken for one nobody could have made up.
      */
     @Transaction
-    suspend fun saveRejoin(mlsGroupId: ByteArray, change: PendingMembershipChangeEntity) {
+    suspend fun saveRejoin(
+        mlsGroupId: ByteArray,
+        change: PendingMembershipChangeEntity,
+        confirmation: RejoinConfirmationEntity,
+    ) {
         setMlsGroupId(uuid = change.groupUuid, mlsGroupId = mlsGroupId)
         upsertMembershipChange(change = change)
+        upsertRejoinConfirmation(confirmation = confirmation)
     }
 
     /**
@@ -399,7 +412,28 @@ interface GroupDao {
     suspend fun forgetRejoin(groupUuid: String) {
         setMlsGroupId(uuid = groupUuid, mlsGroupId = null)
         deleteMembershipChange(groupUuid = groupUuid)
+        deleteRejoinConfirmation(groupUuid = groupUuid)
     }
+
+    /** Records who may confirm a group rejoined, see [RejoinConfirmationEntity]. */
+    @Upsert
+    suspend fun upsertRejoinConfirmation(confirmation: RejoinConfirmationEntity)
+
+    /** Who may confirm the group [groupUuid], rejoined, or null when it waits on nobody. */
+    @Query("SELECT * FROM RejoinConfirmationEntity WHERE groupUuid = :groupUuid")
+    suspend fun getRejoinConfirmation(groupUuid: String): RejoinConfirmationEntity?
+
+    /** Whether the group [groupUuid] was rejoined and no member confirmed it yet, see [RejoinConfirmationEntity]. */
+    @Query("SELECT EXISTS (SELECT 1 FROM RejoinConfirmationEntity WHERE groupUuid = :groupUuid)")
+    suspend fun isAwaitingConfirmation(groupUuid: String): Boolean
+
+    /** Whether the group [groupUuid] was rejoined and no member confirmed it yet, as it changes. */
+    @Query("SELECT EXISTS (SELECT 1 FROM RejoinConfirmationEntity WHERE groupUuid = :groupUuid)")
+    fun isAwaitingConfirmationAsFlow(groupUuid: String): Flow<Boolean>
+
+    /** Records that the group [groupUuid] was confirmed, or waits on nobody any more. */
+    @Query("DELETE FROM RejoinConfirmationEntity WHERE groupUuid = :groupUuid")
+    suspend fun deleteRejoinConfirmation(groupUuid: String)
 
     /**
      * Every Commit of the user's the server has not been heard to take, or whose taking this device
@@ -520,11 +554,14 @@ interface GroupDao {
 
     /**
      * Every generation of the keys of the groups the user is still in, whose MLS group this device
-     * holds, that owes the server a look at its links, see [GroupKeyEntity.isLinkOwed].
+     * holds, that owes the server a look at its links, see [GroupKeyEntity.isLinkOwed]. Not those of
+     * a group rejoined that no member confirmed yet, see [RejoinConfirmationEntity]: a link from its
+     * key back to the keys this device held before would hand them to whoever made the group up.
      */
     @Query(
         """SELECT * FROM GroupKeyEntity WHERE isLinkOwed = true
-        AND groupUuid IN (SELECT uuid FROM GroupEntity WHERE isLeft = false AND mlsGroupId IS NOT NULL)""",
+        AND groupUuid IN (SELECT uuid FROM GroupEntity WHERE isLeft = false AND mlsGroupId IS NOT NULL)
+        AND groupUuid NOT IN (SELECT groupUuid FROM RejoinConfirmationEntity)""",
     )
     suspend fun getKeysOwingLinks(): List<GroupKeyEntity>
 

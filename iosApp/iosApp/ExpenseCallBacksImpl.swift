@@ -347,6 +347,7 @@ extension ExpenseWriteFailure {
         case .groupLeft: .groupLeft
         case .creationPending: .creationPending
         case .awaitingOwner: .awaitingOwner
+        case .awaitingConfirmation: .awaitingConfirmation
         case .rateLimited: .rateLimited
         default: .unknown
         }

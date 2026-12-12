@@ -57,6 +57,13 @@ enum class ExpenseWriteError {
      */
     AWAITING_OWNER,
 
+    /**
+     * The expense is one of a group the user rejoined after logging in again, which waits for one of
+     * its members to confirm it is the group they are in: nothing is written in it until then, which
+     * their devices see to on their own, usually within a minute.
+     */
+    AWAITING_CONFIRMATION,
+
     /** The server's limit on the group expenses one user writes is reached for now. */
     RATE_LIMITED,
 
@@ -85,6 +92,7 @@ fun ExpenseWriteError.messageRes(): Int = when (this) {
     ExpenseWriteError.GROUP_LEFT -> R.string.write_error_group_left
     ExpenseWriteError.CREATION_PENDING -> R.string.write_error_creation_pending
     ExpenseWriteError.AWAITING_OWNER -> R.string.write_error_awaiting_owner
+    ExpenseWriteError.AWAITING_CONFIRMATION -> R.string.write_error_awaiting_confirmation
     ExpenseWriteError.RATE_LIMITED -> R.string.write_error_rate_limited
     ExpenseWriteError.KEY_MISSING -> R.string.write_error_key_missing
     ExpenseWriteError.UNKNOWN -> R.string.write_error_unknown

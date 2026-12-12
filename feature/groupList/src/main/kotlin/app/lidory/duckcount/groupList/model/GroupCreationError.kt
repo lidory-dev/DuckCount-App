@@ -61,6 +61,13 @@ enum class GroupCreationFailure {
      */
     AWAITING_OWNER,
 
+    /**
+     * The group, rejoined after the user logged in again, waits for one of its members to confirm it
+     * is the group they are in: nothing is written in it until then, which their devices see to on
+     * their own, usually within a minute.
+     */
+    AWAITING_CONFIRMATION,
+
     /** Anything else: nothing the user can act on, and nothing worth explaining in detail. */
     UNKNOWN,
 }
@@ -91,6 +98,7 @@ fun GroupCreationFailure.messageRes(): Int = when (this) {
     GroupCreationFailure.GROUP_LEFT -> R.string.left_group_notice
     GroupCreationFailure.RATE_LIMITED -> R.string.group_creation_error_rate_limited
     GroupCreationFailure.AWAITING_OWNER -> R.string.group_creation_error_awaiting_owner
+    GroupCreationFailure.AWAITING_CONFIRMATION -> R.string.group_creation_error_awaiting_confirmation
     GroupCreationFailure.UNKNOWN -> R.string.group_creation_error_unknown
 }
 

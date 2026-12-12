@@ -6,12 +6,14 @@ import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
 import database.data.local.entity.MembershipChangeKind
 import database.data.local.entity.PendingMembershipChangeEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import database.data.remote.EncryptedFieldDto
 import database.domain.CurrencyCatalog
 import kotlinx.coroutines.runBlocking
 import message.ResendsBooked
 import mls.InMemoryMlsStore
 import mls.commitEpochOf
+import mls.encryptApplicationMessage
 import mls.holdsGroup
 import mls.inviteeKeyPackage
 import mls.rejoinGroupInfoIn
@@ -99,8 +101,8 @@ class GroupSyncRejoinTest {
 
     /**
      * Alice logs out and back in: her device asks for a GroupInfo, Carol's and Bob's publish theirs,
-     * and hers rejoins from Bob's, Carol being nobody it pinned, with the link back to the key of the
-     * epoch it was built in, which her copy holds.
+     * and hers rejoins from Bob's, Carol being nobody it pinned, with no link back to the key of the
+     * epoch it was built in, which her copy holds: the group waits on its members to confirm it.
      */
     @Test
     fun `a restored owner asks for a GroupInfo and rejoins from a pinned member's past an untrusted one`() =
@@ -139,10 +141,8 @@ class GroupSyncRejoinTest {
             assertEquals(setOf(ALICE, BOB, CAROL, DAVE), aliceBack.client.rosterOf(mlsGroupId = creation.mlsGroupId).memberUuids.toSet())
             assertEquals(2L, server.generation)
             assertTrue(server.requests.isEmpty())
-            assertContentEquals(
-                firstKey,
-                rejoin.previousKey?.openKeyLink(groupKey = group.groupKey, groupUuid = GROUP, generation = 2),
-            )
+            assertNull(rejoin.previousKey)
+            assertTrue(GROUP in aliceBack.confirmations)
             assertContentEquals(group.groupKey, aliceBack.keyCopies.keyOf(GROUP))
             assertEquals(2L, aliceBack.keyCopies.generationOf(GROUP))
             assertTrue(aliceBack.handedOutBehind.last().isEmpty())
@@ -331,6 +331,41 @@ class GroupSyncRejoinTest {
 
         assertEquals(1, server.rejoins.size)
         assertEquals(2L, bobBack.group().keyGeneration)
+    }
+
+    /**
+     * Alice rejoins from Bob's GroupInfo: the group waits on a member but Bob, who could have made it
+     * up alone, to confirm it. Every member's device answers the rejoin as it reads it, and Carol's
+     * answer confirms it; Bob's does not.
+     */
+    @Test
+    fun `a rejoin waits for a member other than its GroupInfo's signer to confirm it`() = runBlocking<Unit> {
+        val aliceBack = loggedBackIn(alice, pinned = listOf(bob), contacts = setOf(BOB, CAROL))
+
+        aliceBack.floors[GROUP] = RejoinFloor(
+            minEpoch = 0,
+            removedMembers = emptySet(),
+            members = setOf(BOB, CAROL, DAVE),
+            ownerUuid = ALICE,
+        )
+
+        aliceBack.sync()
+        bobDevice.sync()
+
+        assertNull(aliceBack.sync().failure)
+
+        assertEquals(setOf(CAROL, DAVE), aliceBack.confirmations.getValue(GROUP).confirmerUuids.split(",").toSet())
+        assertNull(server.rejoins.single().second.previousKey)
+
+        assertNull(bobDevice.sync().failure)
+        assertNull(aliceBack.sync().failure)
+
+        assertTrue(GROUP in aliceBack.confirmations)
+
+        assertNull(carolDevice.sync().failure)
+        assertNull(aliceBack.sync().failure)
+
+        assertTrue(aliceBack.confirmations.isEmpty())
     }
 
     /** Any member rejoins, not only the owner: Bob, from Alice's GroupInfo, the one his device pinned. */
@@ -895,6 +930,20 @@ class GroupSyncRejoinTest {
          * [departedMemberUuids] for having departed, and takes the group one epoch further, which
          * drops every GroupInfo of the epoch it leaves.
          */
+        /** Stores [message], an application message from [senderUuid], for every current member but them. */
+        fun posts(message: ByteArray, senderUuid: String) {
+            val uuid = "m${++messageCount}"
+
+            (members - senderUuid).forEach { userUuid ->
+                waitingFor(userUuid) += groupMessageOf(
+                    uuid = uuid,
+                    senderUuid = senderUuid,
+                    message = message,
+                    departedMemberUuids = emptyList(),
+                )
+            }
+        }
+
         fun stores(commit: ByteArray, senderUuid: String, departedMemberUuids: List<String>) {
             val uuid = "m${++messageCount}"
 
@@ -1139,6 +1188,12 @@ class GroupSyncRejoinTest {
         /** What this device kept of each group as its last session ended, see [RejoinFloors]. */
         val floors = mutableMapOf<String, RejoinFloor>()
 
+        /** Who may confirm each group this device rejoined, until one of them did, see [RejoinConfirmationEntity]. */
+        val confirmations = mutableMapOf<String, RejoinConfirmationEntity>()
+
+        /** The groups owed the key to the user's profile anew, see [GroupEntity.handedProfileKeyHash]. */
+        val owedProfileKey = mutableSetOf<String>()
+
         var failsSave = false
         var failsStorageWithSave = false
         var diesBeforeSend = false
@@ -1214,11 +1269,11 @@ class GroupSyncRejoinTest {
             storedGroups = { groups.values.toList() },
             group = { groups[it] },
             hasPendingChange = { it in pending || it in outdated },
-            heldKeys = { groupUuid -> keys.values.filter { it.groupUuid == groupUuid } },
+            isAwaitingConfirmation = { it in confirmations },
             listGroupInfos = { server.groupInfos(userUuid = userUuid) },
             groupInfoOf = { _, publisherUuid -> server.groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
             publishGroupInfo = { _, groupInfo -> server.publish(userUuid = userUuid, groupInfo = groupInfo) },
-            saveRejoin = { mlsGroupId, change ->
+            saveRejoin = { mlsGroupId, change, confirmation ->
                 if (failsSave) {
                     // The library stores into the very database, see RoomMlsStore.
                     if (failsStorageWithSave) checkNotNull(store).failing = MlsNamespace.entries.toSet()
@@ -1228,6 +1283,7 @@ class GroupSyncRejoinTest {
 
                 groups[change.groupUuid] = groups.getValue(change.groupUuid).withMlsGroupId(mlsGroupId = mlsGroupId)
                 pending[change.groupUuid] = change
+                confirmations[change.groupUuid] = confirmation
             },
             bookResend = sender::bookResend,
             send = { change, group, client ->
@@ -1244,7 +1300,8 @@ class GroupSyncRejoinTest {
         private val keyLinks = GroupKeyLinks(
             keysOwingLinks = {
                 keys.values.filter { key ->
-                    key.isLinkOwed && groups[key.groupUuid]?.let { !it.isLeft && it.mlsGroupId != null } == true
+                    key.isLinkOwed && key.groupUuid !in confirmations &&
+                        groups[key.groupUuid]?.let { !it.isLeft && it.mlsGroupId != null } == true
                 }
             },
             heldKeys = { groupUuid -> keys.values.filter { it.groupUuid == groupUuid } },
@@ -1315,7 +1372,11 @@ class GroupSyncRejoinTest {
             hasPendingCreation = { false },
             markDeleted = { error("Nobody deletes a group here.") },
             isBlocked = { false },
-            setHandedProfileKey = { _, _ -> },
+            setHandedProfileKey = { groupUuid, handedProfileKeyHash ->
+                if (handedProfileKeyHash == null) owedProfileKey += groupUuid
+            },
+            rejoinConfirmation = { confirmations[it] },
+            confirmRejoin = { confirmations -= it },
             takeOwnerKey = { _, _, _, _ -> },
             fillGap = { _, _ -> },
             restoreMemberProfiles = { Result.Success(Unit) },
@@ -1323,6 +1384,7 @@ class GroupSyncRejoinTest {
             backUpMemberProfiles = { Result.Success(Unit) },
             handOutProfileKey = { behind ->
                 handedOutBehind += behind.toSet()
+                postOwedProfileKey(behind = behind.toSet())
                 Result.Success(Unit)
             },
             rebuildWakeList = {},
@@ -1338,6 +1400,24 @@ class GroupSyncRejoinTest {
         fun group() = groups.getValue(GROUP)
 
         fun memberRows() = members.getValue(GROUP).toSet()
+
+        /**
+         * Posts into the group, owed the key to the user's profile anew, a message standing in for it,
+         * as [GroupProfileKeyDelivery] does: not into one this device has yet to catch up with, nor
+         * into one whose rejoin waits on its members, see [RejoinConfirmationEntity].
+         */
+        private suspend fun postOwedProfileKey(behind: Set<String>) {
+            if (GROUP !in owedProfileKey || GROUP in behind || GROUP in confirmations) return
+
+            val mlsGroupId = groups.getValue(GROUP).mlsGroupId ?: return
+
+            server.posts(
+                message = client.encryptApplicationMessage(mlsGroupId = mlsGroupId, payload = "profile key".encodeToByteArray()),
+                senderUuid = userUuid,
+            )
+
+            owedProfileKey -= GROUP
+        }
 
         /** Records [recorded] as the members' signature keys, as `GroupDao.upsertSignatureKeys` does. */
         private fun record(recorded: List<GroupMemberSignatureKeyEntity>) {

@@ -52,6 +52,14 @@ sealed interface GroupMembershipError : Error {
     data object ChangePending : GroupMembershipError
 
     /**
+     * The group was rejoined after a log-out and no member it trusts has been heard in it since, see
+     * [database.data.local.entity.RejoinConfirmationEntity]: nothing new goes into it until one is,
+     * which their devices see to as they read the rejoin, usually within a minute. Nothing was
+     * written.
+     */
+    data object AwaitingConfirmation : GroupMembershipError
+
+    /**
      * Who is not one of the user's contacts, or no longer, or one this device pinned no identity
      * for yet, as for a creation, see [GroupCreationError.NotContacts].
      */

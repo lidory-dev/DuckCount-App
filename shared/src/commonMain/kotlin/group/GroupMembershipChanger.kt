@@ -133,6 +133,7 @@ class GroupMembershipChanger internal constructor(
     private val consumeKeyPackage: suspend (userUuid: String) -> Result<ConsumeKeyPackageDto, NetworkError>,
     private val group: suspend (groupUuid: String) -> GroupEntity?,
     private val hasPendingChange: suspend (groupUuid: String) -> Boolean,
+    private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean = { false },
     private val savePending: suspend (change: PendingMembershipChangeEntity) -> Unit,
     private val outdatedChanges: suspend () -> List<PendingMembershipChangeEntity>,
     private val dropOutdated: suspend (groupUuid: String) -> Unit,
@@ -175,6 +176,7 @@ class GroupMembershipChanger internal constructor(
         consumeKeyPackage = keyPackageApi::consumeKeyPackage,
         group = groupDao::get,
         hasPendingChange = groupDao::hasPendingChange,
+        isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
         savePending = groupDao::upsertMembershipChange,
         outdatedChanges = { groupDao.getMembershipChanges().filter { it.isOutdated } },
         dropOutdated = groupDao::deleteOutdatedMembershipChange,
@@ -753,7 +755,9 @@ class GroupMembershipChanger internal constructor(
     /**
      * The group [groupUuid] with its MLS group, when the user [selfUuid] may change its members
      * from this device, see [GroupMembershipChanger], or why not, the change pending for it aside
-     * when [isCaughtUp], see [heldOf].
+     * when [isCaughtUp], see [heldOf]. Not for a change the user asks for in a group whose rejoin
+     * waits on its members, see [GroupMembershipError.AwaitingConfirmation]: the Welcome of an
+     * addition hands over the keys to every member's profile.
      */
     private suspend fun changeable(
         groupUuid: String,
@@ -763,6 +767,10 @@ class GroupMembershipChanger internal constructor(
         val group = group(groupUuid) ?: return Result.Error(GroupMembershipError.NotHeld)
 
         if (group.ownerUuid != selfUuid) return Result.Error(GroupMembershipError.NotCreator)
+
+        if (!isCaughtUp && isAwaitingConfirmation(groupUuid)) {
+            return Result.Error(GroupMembershipError.AwaitingConfirmation)
+        }
 
         return heldOf(groupUuid = groupUuid, isCaughtUp = isCaughtUp)
     }

@@ -208,6 +208,9 @@ suspend fun SharedGroupMembershipError.toMembershipChangeError(
         is SharedGroupMembershipError.Vault ->
             MembershipChangeError.Failure(error.toGroupCreationFailure(isOnline = isOnline))
 
+        SharedGroupMembershipError.AwaitingConfirmation ->
+            MembershipChangeError.Failure(GroupCreationFailure.AWAITING_CONFIRMATION)
+
         SharedGroupMembershipError.NoSession,
         SharedGroupMembershipError.DeviceLocked,
         SharedGroupMembershipError.NotCreator,
@@ -240,6 +243,8 @@ suspend fun SharedGroupMembershipError.toMembershipChangeError(
  */
 fun SharedGroupEditError.toGroupEditError(isOnline: Boolean): GroupEditError = when (this) {
     SharedGroupEditError.ChangePending -> GroupEditError.ChangePending
+
+    SharedGroupEditError.AwaitingConfirmation -> GroupEditError.Failure(GroupCreationFailure.AWAITING_CONFIRMATION)
 
     SharedGroupEditError.Outdated -> GroupEditError.Outdated
 
@@ -379,6 +384,8 @@ fun GroupExpenseWriteError.toGroupCreationFailure(isOnline: Boolean): GroupCreat
     is GroupExpenseWriteError.RateLimited -> GroupCreationFailure.RATE_LIMITED
 
     GroupExpenseWriteError.AwaitingOwner -> GroupCreationFailure.AWAITING_OWNER
+
+    GroupExpenseWriteError.AwaitingConfirmation -> GroupCreationFailure.AWAITING_CONFIRMATION
 
     GroupExpenseWriteError.NoSession,
     GroupExpenseWriteError.CreationPending,

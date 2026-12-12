@@ -581,6 +581,16 @@
         }
       }
     },
+    "The group is being confirmed by its members after your sign-in, please try again in a minute." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le groupe est en cours de confirmation par ses membres après votre connexion, réessayez dans une minute."
+          }
+        }
+      }
+    },
     "The group is still being created, please try again in a moment." : {
       "localizations" : {
         "fr" : {

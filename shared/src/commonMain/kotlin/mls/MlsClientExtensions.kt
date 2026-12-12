@@ -719,6 +719,15 @@ internal fun commitEpochOf(message: ByteArray): Long? {
     return epoch
 }
 
+/**
+ * Whether [message] is a member's rejoin of their group from outside it, see [rejoinGroupOf]: the one
+ * Commit a member's device takes that travels in the clear, see [commitEpochOf].
+ */
+internal fun isRejoinCommit(message: ByteArray): Boolean =
+    message.size > 4 &&
+        (((message[2].toLong() and 0xff) shl 8) or (message[3].toLong() and 0xff)) == PUBLIC_MESSAGE &&
+        commitEpochOf(message = message) != null
+
 /** The only MLS protocol version, `mls10`, see [commitEpochOf]. */
 private const val MLS_10 = 1L
 

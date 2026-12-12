@@ -14,6 +14,7 @@ import database.data.local.entity.ListedGroupExpenseEntity
 import database.data.local.entity.MembershipChangeKind
 import database.data.local.entity.PendingGroupCreationEntity
 import database.data.local.entity.PendingMembershipChangeEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import database.data.local.entity.UnreadableGroupExpenseEntity
 import database.domain.CurrencyCatalog
 import database.withInMemoryDatabase
@@ -302,18 +303,24 @@ class GroupDaoTest {
 
             database.groupDao.insert(groupOf(GROUP, mlsGroupId = null))
 
-            database.groupDao.saveRejoin(mlsGroupId = mlsGroupId, change = changeOf(MembershipChangeKind.REJOIN, commitEpoch = 3))
+            database.groupDao.saveRejoin(
+                mlsGroupId = mlsGroupId,
+                change = changeOf(MembershipChangeKind.REJOIN, commitEpoch = 3),
+                confirmation = confirmationOf(GROUP),
+            )
 
             assertContentEquals(mlsGroupId, database.groupDao.get(uuid = GROUP)?.mlsGroupId)
             assertEquals(listOf(MembershipChangeKind.REJOIN), database.groupDao.getMembershipChanges().map { it.kind })
             assertTrue(database.groupDao.hasMlsGroup(mlsGroupId = mlsGroupId))
             assertTrue(database.groupDao.hasChangeOnServer(groupUuid = GROUP))
+            assertTrue(database.groupDao.isAwaitingConfirmation(groupUuid = GROUP))
 
             database.groupDao.forgetRejoin(groupUuid = GROUP)
 
             assertNull(assertNotNull(database.groupDao.get(uuid = GROUP)).mlsGroupId)
             assertTrue(database.groupDao.getMembershipChanges().isEmpty())
             assertFalse(database.groupDao.hasMlsGroup(mlsGroupId = mlsGroupId))
+            assertFalse(database.groupDao.isAwaitingConfirmation(groupUuid = GROUP))
         }
     }
 
@@ -325,6 +332,7 @@ class GroupDaoTest {
             database.groupDao.saveRejoin(
                 mlsGroupId = GROUP.encodeToByteArray(),
                 change = changeOf(MembershipChangeKind.REJOIN, commitEpoch = 1),
+                confirmation = confirmationOf(GROUP),
             )
 
             database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY))
@@ -440,6 +448,45 @@ class GroupDaoTest {
             database.groupDao.markLinkSeen(groupUuid = GROUP, generation = 2)
 
             assertTrue(database.groupDao.getKeysOwingLinks().isEmpty())
+        }
+    }
+
+    /**
+     * A group rejoined and not confirmed yet hands over neither the key to the user's profile nor
+     * a link back to its older keys, see `group.GroupRejoiner`, until a member confirms it.
+     */
+    @Test
+    fun `a group waiting to be confirmed is owed no profile key nor any link until confirmed`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP, groupKey = OLD_KEY))
+            database.groupDao.takeDerivedKeys(groupUuid = GROUP, keys = listOf(keyOf(generation = 2, NEW_KEY, isLinkOwed = true)))
+            database.groupDao.upsertRejoinConfirmation(confirmation = confirmationOf(GROUP))
+
+            assertTrue(database.groupDao.owed().isEmpty())
+            assertTrue(database.groupDao.getKeysOwingLinks().isEmpty())
+
+            database.groupDao.deleteRejoinConfirmation(groupUuid = GROUP)
+
+            assertEquals(setOf(GROUP), database.groupDao.owed())
+            assertEquals(listOf(GROUP to 2L), database.groupDao.getKeysOwingLinks().map { it.groupUuid to it.generation })
+        }
+    }
+
+    /** Its creator's Welcome letting the user in again, the group is theirs to write in at once. */
+    @Test
+    fun `a group joined from a Welcome waits on nobody`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP))
+            database.groupDao.upsertRejoinConfirmation(confirmation = confirmationOf(GROUP))
+
+            database.groupDao.upsertWithMembers(
+                group = groupOf(GROUP),
+                members = listOf(memberOf(ALICE)),
+                keys = emptyList(),
+                signatureKeys = emptyList(),
+            )
+
+            assertFalse(database.groupDao.isAwaitingConfirmation(groupUuid = GROUP))
         }
     }
 
@@ -827,6 +874,10 @@ private fun memberOf(userUuid: String) = GroupMemberEntity(userUuid = userUuid, 
 
 private fun signatureKeyOf(userUuid: String, signatureKey: ByteArray) =
     GroupMemberSignatureKeyEntity(groupUuid = GROUP, userUuid = userUuid, signatureKey = signatureKey)
+
+/** Who may confirm the group [groupUuid], rejoined: its creator, Alice. */
+private fun confirmationOf(groupUuid: String) =
+    RejoinConfirmationEntity(groupUuid = groupUuid, confirmerUuids = ALICE)
 
 /** The UUIDs of the groups owed the key whose partial hash is [CURRENT_HASH]. */
 private suspend fun GroupDao.owed(): Set<String> =

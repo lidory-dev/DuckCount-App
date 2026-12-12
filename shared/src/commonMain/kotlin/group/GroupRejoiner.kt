@@ -2,9 +2,9 @@ package group
 
 import database.data.local.dao.GroupDao
 import database.data.local.entity.GroupEntity
-import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
 import database.data.local.entity.PendingMembershipChangeEntity
+import database.data.local.entity.RejoinConfirmationEntity
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -13,7 +13,9 @@ import mls.MlsIdentityError
 import mls.MlsIdentityRepository
 import mls.deleteGroupOf
 import mls.epochKeyIn
+import mls.groupInfoSignerOf
 import mls.isRetryable
+import mls.pinnedSignatureKeyFor
 import mls.rejoinGroupInfoIn
 import mls.rejoinGroupOf
 import mls.rosterOf
@@ -62,8 +64,10 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  *    signer is a member this device pinned, one of the user's contacts, whose pins the vault brought
  *    back; a member nothing is pinned for, a contact or not, under the key the vault holds for them
  *    in this group, see [MemberProfileBook.memberKeysOf]; or the user, from a device of theirs before
- *    the log-out; of the group, of the epoch the server lists, and whose tree holds the members the server lists and those who departed, and the
- *    user under the signature key this device holds, see [mls.rejoinGroupOf]. With none, or none to
+ *    the log-out; of the group, of the epoch the server lists, no earlier than the floor this device
+ *    kept of it, see [RejoinFloors], and whose tree holds the members the server lists and those who
+ *    departed, none this device saw removed, and the user under the signature key this device holds,
+ *    see [mls.rejoinGroupOf]. With none, or none to
  *    trust, the group sync asks again, which keeps the request from lapsing, and waits, see
  *    [GroupRejoinPass.unanswered]: once it has taken in what it could, so that a group its creator
  *    let the user in again meanwhile, removing them and adding them back, asks nobody for anything,
@@ -71,9 +75,10 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  *    removes the user.
  * 4. The library builds the Commit and stores the state it leads to at once, mls-rs building a
  *    Commit from outside a group already applied. Its key, that of the epoch after the GroupInfo's,
- *    is sealed as the user's copy of it, and the link back to the key of the GroupInfo's epoch made
- *    when the user's copy held that key, see [RejoinGroupBody.previousKey]. The group's MLS id and
- *    the rejoin that sends it are saved together, see [GroupDao.saveRejoin], before anything is sent.
+ *    is sealed as the user's copy of it, with no link back to the key before, see [rejoinOf]. The
+ *    group's MLS id, the rejoin that sends it and who may confirm the group are saved together, see
+ *    [GroupDao.saveRejoin] and [confirmersOf], before anything is sent. Until one of them is heard
+ *    in it, nothing goes into the group but what reads it, see [RejoinConfirmationEntity].
  * 5. It is sent, see [GroupMembershipSender.send], which acts on what the server answers as for any
  *    Commit of the user's: taken, the group is in step with its members again; refused for its
  *    epoch, another Commit having got there first, its state is deleted and the group brought back
@@ -100,8 +105,9 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  * [client] is [MlsIdentityRepository.client], [keyCopySealer] is [GroupKeyCopies.sealer],
  * [memberProfileBook] is [MemberProfileVault.getMemberProfileBook], [rejoinFloorOf] is [RejoinFloors.of],
  * [groupsMissingSignatureKeys] and [recordSignatureKeys] are [GroupDao.getHeldWithoutSignatureKeys]
- * and [GroupDao.upsertSignatureKeys], [storedGroups], [group], [hasPendingChange], [heldKeys] and [saveRejoin] are [GroupDao.getAll],
- * [GroupDao.get], [GroupDao.hasPendingChange], [GroupDao.getKeys] and [GroupDao.saveRejoin],
+ * and [GroupDao.upsertSignatureKeys], [storedGroups], [group], [hasPendingChange],
+ * [isAwaitingConfirmation] and [saveRejoin] are [GroupDao.getAll], [GroupDao.get],
+ * [GroupDao.hasPendingChange], [GroupDao.isAwaitingConfirmation] and [GroupDao.saveRejoin],
  * [listGroupInfos], [groupInfoOf] and [publishGroupInfo] are those of [GroupApi], [bookResend] and
  * [send] are [GroupMembershipSender.bookResend] and [GroupMembershipSender.send], or what a test
  * stands in for any of them.
@@ -116,11 +122,15 @@ class GroupRejoiner internal constructor(
     private val storedGroups: suspend () -> List<GroupEntity>,
     private val group: suspend (groupUuid: String) -> GroupEntity?,
     private val hasPendingChange: suspend (groupUuid: String) -> Boolean,
-    private val heldKeys: suspend (groupUuid: String) -> List<GroupKeyEntity>,
+    private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean,
     private val listGroupInfos: suspend (groupUuid: String) -> Result<List<GroupInfoPublisherDto>, NetworkError>,
     private val groupInfoOf: suspend (groupUuid: String, publisherUuid: String) -> Result<GroupInfoDto, NetworkError>,
     private val publishGroupInfo: suspend (groupUuid: String, groupInfo: ByteArray) -> EmptyResult<NetworkError>,
-    private val saveRejoin: suspend (mlsGroupId: ByteArray, change: PendingMembershipChangeEntity) -> Unit,
+    private val saveRejoin: suspend (
+        mlsGroupId: ByteArray,
+        change: PendingMembershipChangeEntity,
+        confirmation: RejoinConfirmationEntity,
+    ) -> Unit,
     private val bookResend: suspend () -> Unit,
     private val send: suspend (
         change: PendingMembershipChange,
@@ -146,7 +156,7 @@ class GroupRejoiner internal constructor(
         storedGroups = groupDao::getAll,
         group = groupDao::get,
         hasPendingChange = groupDao::hasPendingChange,
-        heldKeys = groupDao::getKeys,
+        isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
         listGroupInfos = groupApi::listGroupInfos,
         groupInfoOf = groupApi::groupInfoOf,
         publishGroupInfo = groupApi::publishGroupInfo,
@@ -353,11 +363,6 @@ class GroupRejoiner internal constructor(
         // held to their removal, the group would never be rejoined again.
         val removedMembers = floor?.removedMembers.orEmpty() - listing.members.mapTo(HashSet()) { it.userUuid }
 
-        // The user's copy is of the GroupInfo's epoch: what the link back from the next key opens to.
-        val previousKey = heldKeys(group.uuid)
-            .firstOrNull { it.generation == listing.keyGeneration && !it.isRecovered }
-            ?.groupKey
-
         for (publisher in publishers) {
             val published = when (val fetched = groupInfoOf(group.uuid, publisher.publisherUuid)) {
                 is Result.Success -> fetched.data
@@ -391,7 +396,13 @@ class GroupRejoiner internal constructor(
                     expectedMembers = expectedMembers,
                     removedMembers = removedMembers.toList(),
                     vouchedMembers = vouchedMembers,
-                    previousKey = previousKey,
+                    trust = RejoinTrust(
+                        selfUuid = selfUuid,
+                        publisherUuid = publisher.publisherUuid,
+                        recorded = floor?.members.orEmpty() + vouchedMembers.keys,
+                        removed = removedMembers,
+                        creatorUuid = floor?.ownerUuid ?: group.ownerUuid,
+                    ),
                     sealer = keySealer,
                 )
             }
@@ -414,9 +425,9 @@ class GroupRejoiner internal constructor(
     /**
      * Rejoins [group] from [groupInfo], of [epoch], no earlier than [minEpoch], whose tree is to hold the
      * user and [expectedMembers] and none of [removedMembers], signed by a member pinned or one
-     * [vouchedMembers] holds and none of [removedMembers], see [rejoinGroupOf],
-     * the user's copy of the key of [epoch] being [previousKey], if they hold it, and saves and sends the rejoin, its copy of the next key sealed
-     * with [sealer], see [GroupRejoiner].
+     * [vouchedMembers] holds and none of [removedMembers], see [rejoinGroupOf], and saves and sends the
+     * rejoin, its copy of the next key sealed with [sealer], see [GroupRejoiner], with who may confirm
+     * the group rejoined, as [trust] tells, see [confirmersOf].
      *
      * Built and saved under [withGroupJoinLock], so that no direct message is read in the group
      * while the library holds its state and the database does not name it, see
@@ -434,7 +445,7 @@ class GroupRejoiner internal constructor(
         expectedMembers: List<String>,
         removedMembers: List<String>,
         vouchedMembers: Map<String, ByteArray>,
-        previousKey: ByteArray?,
+        trust: RejoinTrust,
         sealer: KeyCopySealer,
     ): Attempt {
         val saved = withGroupJoinLock<Attempt> {
@@ -452,15 +463,7 @@ class GroupRejoiner internal constructor(
                 return@withGroupJoinLock refusalOf(exception = exception)
             }
 
-            val change = when (
-                val made = rejoinOf(
-                    client = client,
-                    group = group,
-                    rejoin = rejoin,
-                    previousKey = previousKey,
-                    sealer = sealer,
-                )
-            ) {
+            val change = when (val made = rejoinOf(client = client, group = group, rejoin = rejoin, sealer = sealer)) {
                 is Result.Success -> made.data
 
                 is Result.Error -> {
@@ -470,8 +473,16 @@ class GroupRejoiner internal constructor(
                 }
             }
 
+            val confirmers = try {
+                confirmersIn(client = client, mlsGroupId = rejoin.mlsGroupId, groupInfo = groupInfo, trust = trust)
+            } catch (_: MlsException) {
+                undeleted[group.uuid] = rejoin.mlsGroupId
+
+                return@withGroupJoinLock Attempt.Failed(failure = GroupSyncError.Storage)
+            }
+
             try {
-                saveRejoin(rejoin.mlsGroupId, change.toEntity())
+                saveRejoin(rejoin.mlsGroupId, change.toEntity(), rejoinConfirmationOf(group.uuid, confirmers))
             } catch (_: Exception) {
                 undeleted[group.uuid] = rejoin.mlsGroupId
 
@@ -499,21 +510,49 @@ class GroupRejoiner internal constructor(
     }
 
     /**
-     * The rejoin of [group] the library built, [rejoin], with the user's copy of the key of the epoch
-     * it leads to, sealed with [sealer], and the link back from it to [previousKey], the user's copy
-     * of the key of the epoch it was built in, if they hold it, see [RejoinGroupBody]; or what kept
-     * the key from being derived or sealed, which says nothing of the GroupInfo.
+     * Who may confirm the group the library just rejoined, [mlsGroupId], from [groupInfo], see
+     * [confirmersOf]: of the members its tree holds, those [trust] says this device trusted before the
+     * rejoin, which pinned nobody, the signer of [groupInfo] as its own tree names them, never the
+     * server's word for who published it, unless it does not read, see [groupInfoSignerOf].
      *
-     * No link when the GroupInfo's signer was only vouched for, see [GroupRejoin.isSignerPinned]:
-     * whoever signed it can read the key the rejoin leads to, and what the vault vouches for may be
-     * out of date, a member removed since, whom the link would hand the keys sealed after that. The
-     * members publish it instead, as they do for a rejoin whose user held no key to link.
+     * Throws [MlsException] when the group or a pin could not be read.
+     */
+    private suspend fun confirmersIn(
+        client: MlsClient,
+        mlsGroupId: ByteArray,
+        groupInfo: ByteArray,
+        trust: RejoinTrust,
+    ): Set<String> {
+        val treeMembers = client.rosterOf(mlsGroupId = mlsGroupId).memberUuids.toSet() - trust.selfUuid
+
+        val pinned = treeMembers.filterTo(HashSet()) { client.pinnedSignatureKeyFor(peerUuid = it) != null }
+
+        val creatorUuid = trust.creatorUuid.takeIf { it in pinned || it in trust.recorded }
+
+        return confirmersOf(
+            treeMembers = treeMembers,
+            signerUuid = groupInfoSignerOf(groupInfo = groupInfo) ?: trust.publisherUuid,
+            recorded = trust.recorded,
+            pinned = pinned,
+            removed = trust.removed,
+            creatorUuid = creatorUuid,
+        )
+    }
+
+    /**
+     * The rejoin of [group] the library built, [rejoin], with the user's copy of the key of the epoch
+     * it leads to, sealed with [sealer], see [RejoinGroupBody]; or what kept the key from being derived
+     * or sealed, which says nothing of the GroupInfo.
+     *
+     * Never with the link back from that key to the one of the epoch it was built in, which the user's
+     * copy may hold: the group rejoined is not confirmed yet, see [RejoinConfirmationEntity], and could
+     * be one made up, whose maker the link would hand every key the user held of the group before. The
+     * members publish it instead, as they read the rejoin, see [GroupKeyLinks].
      */
     private suspend fun rejoinOf(
         client: MlsClient,
         group: GroupEntity,
         rejoin: GroupRejoin,
-        previousKey: ByteArray?,
         sealer: KeyCopySealer,
     ): Result<PendingMembershipChange.Rejoin, GroupSyncError> {
         val key = try {
@@ -525,10 +564,6 @@ class GroupRejoiner internal constructor(
         val keyCopy = sealer.seal(groupUuid = group.uuid, groupKey = key.key, keyGeneration = key.epoch)
             ?: return Result.Error(GroupSyncError.Vault(VaultError.Crypto))
 
-        val link = previousKey?.takeIf { rejoin.isSignerPinned }?.let {
-            sealKeyLink(previousKey = it, groupKey = key.key, groupUuid = group.uuid, generation = key.epoch)
-        }
-
         return Result.Success(
             PendingMembershipChange.Rejoin(
                 groupUuid = group.uuid,
@@ -536,7 +571,7 @@ class GroupRejoiner internal constructor(
                     nonce = newChangeNonce(),
                     commitMessage = Base64.Default.encode(rejoin.commit),
                     keyCopy = keyCopy,
-                    previousKey = link,
+                    previousKey = null,
                 ),
                 commitEpoch = key.epoch - 1,
             ),
@@ -574,7 +609,8 @@ class GroupRejoiner internal constructor(
     /**
      * Publishes the GroupInfo of every group the server lists in [listed] with
      * [GroupDto.groupInfoWanted], see [GroupRejoiner], that this device holds the MLS state of, the
-     * user still in it, in the epoch the server lists it in, and with no change pending in it, and
+     * user still in it, in the epoch the server lists it in, with no change pending in it, and not
+     * waiting on its members to confirm the user's own rejoin, see [RejoinConfirmationEntity], and
      * returns the first failure: a group that fails is left for the next sync, and the next group is
      * seen to all the same.
      *
@@ -603,7 +639,7 @@ class GroupRejoiner internal constructor(
                 ?.takeIf { !it.isLeft && it.mlsGroupId != null && it.keyGeneration == listing.keyGeneration }
                 ?: return@mapNotNull null
 
-            if (hasPendingChange(group.uuid)) null else group to listing
+            if (hasPendingChange(group.uuid) || isAwaitingConfirmation(group.uuid)) null else group to listing
         }
 
         if (publishing.isEmpty()) return Result.Success(Unit)
@@ -715,3 +751,18 @@ private sealed interface Attempt {
      */
     class Sent(val change: PendingMembershipChange.Rejoin, val failure: GroupSyncError?) : Attempt
 }
+
+/**
+ * What the device knew of a group before rejoining it, for who may confirm it, see [confirmersOf]: the
+ * user, [selfUuid]; who the server says published the GroupInfo, [publisherUuid], taken for its signer
+ * only should the GroupInfo not say; the members this device or the vault recorded of it, [recorded];
+ * those this device saw removed, [removed]; and its creator, [creatorUuid], as this device recorded
+ * them, or as the server lists them.
+ */
+private class RejoinTrust(
+    val selfUuid: String,
+    val publisherUuid: String,
+    val recorded: Set<String>,
+    val removed: Set<String>,
+    val creatorUuid: String,
+)

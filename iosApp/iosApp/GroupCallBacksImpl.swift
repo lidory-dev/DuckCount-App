@@ -313,6 +313,7 @@ extension Shared.GroupFailure {
         case .groupLeft: .groupLeft
         case .rateLimited: .rateLimited
         case .awaitingOwner: .awaitingOwner
+        case .awaitingConfirmation: .awaitingConfirmation
         default: .unknown
         }
     }
@@ -333,6 +334,7 @@ extension Shared.GroupEditFailure {
     fileprivate var editError: GroupList.GroupEditError {
         switch self {
         case .changePending: .changePending
+        case .awaitingConfirmation: .failure(.awaitingConfirmation)
         case .outdated: .outdated
         case .unchanged: .unchanged
         case .noInternet: .failure(.noInternet)

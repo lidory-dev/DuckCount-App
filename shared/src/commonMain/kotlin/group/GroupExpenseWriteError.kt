@@ -81,6 +81,14 @@ sealed interface GroupExpenseWriteError : Error {
     data object AwaitingOwner : GroupExpenseWriteError
 
     /**
+     * The group was rejoined after a log-out and no member it trusts has been heard in it since, see
+     * [database.data.local.entity.RejoinConfirmationEntity]: nothing new goes into it until one is,
+     * which their devices see to as they read the rejoin, usually within a minute. Nothing was
+     * written.
+     */
+    data object AwaitingConfirmation : GroupExpenseWriteError
+
+    /**
      * Another member changed the expense meanwhile: the server holds a later version than the one
      * edited, which is not this very edit, sent before and taken, its answer lost, the edit form
      * having been open on the one before it as the case may be. This device shows that version once
