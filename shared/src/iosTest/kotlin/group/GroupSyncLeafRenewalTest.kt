@@ -19,6 +19,7 @@ import mls.inviteeKeyPackage
 import mls.rosterOf
 import mls.updateIn
 import uniffi.lib_duckcount.MlsClient
+import uniffi.lidory_crypto_core.MlsNamespace
 import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
 import util.NetworkError
 import util.Result
@@ -72,7 +73,8 @@ private val FIELDS = GroupFields(
  */
 class GroupSyncLeafRenewalTest {
 
-    private val alice = MlsClient(userUuid = ALICE, secret = ByteArray(32) { 1 }, store = InMemoryMlsStore())
+    private val aliceStore = InMemoryMlsStore()
+    private val alice = MlsClient(userUuid = ALICE, secret = ByteArray(32) { 1 }, store = aliceStore)
     private val bob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 2 }, store = InMemoryMlsStore())
     private val carol = MlsClient(userUuid = CAROL, secret = ByteArray(32) { 3 }, store = InMemoryMlsStore())
     private val dave = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 4 }, store = InMemoryMlsStore())
@@ -787,6 +789,36 @@ class GroupSyncLeafRenewalTest {
         }
 
     /**
+     * Carol's forged addition, which Alice's replacement takes back, the server taking it as her
+     * device fails to read its MLS state: the replacement stays pending, its resend booked a minute
+     * on, and no sync at once, which would run back to back for as long as the failure lasts. Heard
+     * taken again once her device can apply it, the next sync is booked at once.
+     */
+    @Test
+    fun `a replacement taken that this device could not apply books no sync at once`() = runBlocking<Unit> {
+        server.stores(commit = carolsForgedAddition(), senderUuid = CAROL, departedMemberUuids = emptyList())
+        server.onReplace = { aliceStore.failing = setOf(MlsNamespace.GROUP_STATE) }
+
+        aliceDevice.sync()
+
+        assertEquals(1, server.replacements.size)
+        assertEquals(MembershipChangeKind.REPLACEMENT, aliceDevice.pending[GROUP]?.kind)
+        assertTrue(60L in aliceDevice.resends.seconds)
+        assertFalse(0L in aliceDevice.resends.seconds)
+
+        aliceStore.failing = emptySet()
+        server.onReplace = {}
+        aliceDevice.resends.seconds.clear()
+
+        assertNull(aliceDevice.sync().failure)
+
+        assertEquals(2, server.replacements.size)
+        assertTrue(aliceDevice.pending.isEmpty())
+        assertEquals(server.generation, aliceDevice.group().keyGeneration)
+        assertTrue(0L in aliceDevice.resends.seconds)
+    }
+
+    /**
      * A long way to climb back, while a member asks for a GroupInfo: Bob, no owner, sends nothing;
      * Alice's device sends a bounded number of updates a sync, booking the next at once, until the
      * group is there.
@@ -924,6 +956,9 @@ class GroupSyncLeafRenewalTest {
 
         /** What runs as an update comes in, before it is held to the epoch. */
         var onUpdate: suspend () -> Unit = {}
+
+        /** What runs as a replacement comes in, before anything else. */
+        var onReplace: () -> Unit = {}
 
         /** Whether the answer to the next update the server takes is lost on the way back. */
         var losesAnswer = false
@@ -1078,12 +1113,17 @@ class GroupSyncLeafRenewalTest {
         /**
          * The owner's replacement: every Commit from the epoch it names on is undone, and its own
          * stored in their place, for the epoch after it, the generation the group had reached kept
-         * for the owner's device to climb back to should that be higher, see [catchUpEpoch].
+         * for the owner's device to climb back to should that be higher, see [catchUpEpoch]. A
+         * resend of one it took is answered so, changing nothing.
          */
         suspend fun replace(body: ReplaceGroupCommitBody): GroupMembershipAnswer {
+            replacements += body
+            onReplace()
+
+            if (body.nonce in nonces) return GroupMembershipAnswer.AlreadyMade
+
             val reached = generation
 
-            replacements += body
             generation = body.replacesEpoch
             members -= body.removedMemberUuids.toSet()
 
