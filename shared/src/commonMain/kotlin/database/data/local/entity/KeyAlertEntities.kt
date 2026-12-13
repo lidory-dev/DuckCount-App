@@ -59,7 +59,8 @@ class GroupKeyAlertEntity(
  * `message.DirectMessageSync`. It goes once the user settles it: the key found genuine and pinned,
  * the channel is kept and what they sent is read, the update held passing the pin then; found not,
  * the channel is deleted and the peer blocked, see [IdentityConflictEntity]. It goes too once the
- * user confirms the peer's key through another alert naming them. A log-out takes it.
+ * user confirms the peer's key through another alert naming them, and once the peer is no contact
+ * any more, the channel's groups with it. A log-out takes it.
  *
  * A plain class rather than a data class: its byte array would compare by identity.
  */

@@ -756,9 +756,10 @@ class ContactRepository(
      * Their user stays, hidden from the contact list, rather than being deleted: a user can
      * be more than a contact, a group the two of them are in still lists them, and an expense
      * they share still names them, by the name [backUp] keeps in the vault for every former
-     * contact. Their channel row stays too, emptied, see [DirectChannelEntity]. A group that named
-     * them before they became a contact names them by the contact list's name until it reads theirs
-     * again, see [MemberProfileDao.takeFormerContactName].
+     * contact. Their channel row stays too, emptied, its key-change alert gone, see
+     * [DirectChannelDao.forgetRemoved]. A group that named them before they became a contact names
+     * them by the contact list's name until it reads theirs again, see
+     * [MemberProfileDao.takeFormerContactName].
      *
      * What this device is still waiting for from them is noted first: the keys to those
      * expenses are the only ones they can still hand over, see
@@ -817,8 +818,9 @@ class ContactRepository(
 
             // The channel row stays, emptied: the two of them may still owe each other money,
             // and a one-time expense they share is opened with a key only the other one has.
-            // What goes is the MLS state, which has no use until a new group is built.
-            directChannelDao.clear(peerUuid = userUuid)
+            // What goes is the MLS state, which has no use until a new group is built, and the
+            // key-change alert naming it, which would hold every message to them back for good.
+            directChannelDao.forgetRemoved(peerUuid = userUuid)
 
             val held = listOfNotNull(channel?.mlsGroupId, channel?.previousMlsGroupId, channel?.olderMlsGroupId)
 

@@ -20,6 +20,7 @@ import database.data.local.dao.MemberProfileTables
 import database.data.local.dao.NoChannels
 import database.data.local.dao.NothingAwaited
 import database.data.local.dao.copy
+import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.ContactEntity
 import database.data.local.entity.ContactRequestEntity
 import database.data.local.entity.ContactStanding
@@ -32,6 +33,7 @@ import database.data.local.entity.PendingProfileKeyEntity
 import database.data.remote.ContactApi
 import database.data.remote.DirectMessageApi
 import database.data.remote.UserApi
+import database.withInMemoryDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import message.DirectMessageHandling
@@ -455,6 +457,39 @@ class ContactRepositoryTest {
         assertTrue(alice.isRemoved)
         assertTrue(alice.rotatesProfileKey)
         assertFalse(leftPending.contentEquals(assertNotNull(userVault.pendingKey)))
+    }
+
+    /**
+     * The channel to Alice waits on a key-change alert as the user removes her: the alert goes with
+     * what the channel held, and holds back nothing sent to her from then on, a new channel built for
+     * it holding her to the key pinned for her.
+     */
+    @Test
+    fun `removing a contact drops the key-change alert of the channel to them`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            tables.add(contact(ALICE, key = aliceFirstKey))
+
+            database.directChannelDao.upsert(
+                DirectChannelEntity(
+                    peerUuid = ALICE,
+                    mlsGroupId = null,
+                    previousMlsGroupId = null,
+                    olderMlsGroupId = null,
+                    pendingWelcome = null,
+                    pendingWelcomeSince = null,
+                    replyBudgetFullAt = null,
+                ),
+            )
+            database.keyAlertDao.recordChannelAlert(
+                ChannelKeyAlertEntity(peerUuid = ALICE, mlsGroupId = group, epoch = 1, messageUuid = "m1", pinnedAtAlert = null),
+            )
+
+            assertIs<Result.Success<Unit>>(contactsWith(directChannelDao = database.directChannelDao).remove(userUuid = ALICE))
+
+            assertTrue(tables.contacts.getValue(ALICE).isRemoved)
+            assertNull(database.keyAlertDao.getChannelAlert(peerUuid = ALICE))
+            assertNotNull(database.directChannelDao.get(peerUuid = ALICE))
+        }
     }
 
     /**
