@@ -390,7 +390,8 @@ class GroupMembershipChanger internal constructor(
      * `404` as it first goes out, a server that takes no update yet, see [GroupApi.selfUpdate], it
      * comes to [GroupMembershipError.Network]; over the server's limit, to
      * [MembershipChangeOutcome.PENDING], dropped all the same: either way the update is due again
-     * later, see [GroupMembershipSender].
+     * later, when the sender decides, see [GroupMembershipSender], but for that `404`, for which
+     * the group sync does, see [GroupSync.renewLeaves] and [GroupSync.catchUp].
      */
     internal suspend fun renewLeafUnderGroupsLock(
         groupUuid: String,

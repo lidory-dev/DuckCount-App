@@ -2625,8 +2625,8 @@ class GroupSync internal constructor(
      * the first send of a routine update, a server that takes no update yet or a user removed since
      * the listing, see [GroupApi.selfUpdate], fails nothing and pushes every renewal due within a
      * day back to then, see [deferRenewals]; a catch-up's holds back that catch-up alone, see
-     * [catchUp]. When a refused update is due again, the sender decides; [renew] does for one the
-     * library refuses.
+     * [catchUp]. When an update the server refused otherwise is due again, the sender decides;
+     * [renew] does for one the library refuses.
      *
      * The next sync is booked for the soonest renewal due, or catch-up held, later, see
      * [ResendScheduler], so that a device nothing else wakes renews on time all the same. Never one
@@ -2817,8 +2817,9 @@ class GroupSync internal constructor(
      *
      * Pending, the update is noted in [behind], as any change of the user's waiting on the server
      * is; but over the server's limit, the sender drops it until the limit lifts, see
-     * [GroupMembershipSender]. Refused by the server, it is due again when the sender decided;
-     * refused by the library, see [isPassing], a day on.
+     * [GroupMembershipSender]. Refused by the server, it is due again when the sender decided, but
+     * for a `404` to its first send, for which the group sync decides, see [renewLeaves] and
+     * [catchUp]; refused by the library, see [isPassing], a day on.
      */
     private suspend fun renew(
         group: GroupEntity,
