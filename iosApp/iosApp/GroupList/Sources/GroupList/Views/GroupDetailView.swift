@@ -38,6 +38,7 @@ struct GroupDetailView: View {
 
     @State private var tab = GroupTab.expenses
     @State private var isShowingSettings = false
+    @State private var isVerifyingKey = false
 
     init(
         groupId: String,
@@ -66,6 +67,9 @@ struct GroupDetailView: View {
         .toolbar { toolbar }
         .navigationDestination(isPresented: $isShowingSettings) {
             GroupSettingsView(groupId: viewModel.groupId, callBacks: callBacks, destinations: destinations)
+        }
+        .navigationDestination(isPresented: $isVerifyingKey) {
+            KeyVerificationView(groupId: viewModel.groupId, callBacks: callBacks)
         }
         // For whichever tab shows, the expenses' own list included.
         .refreshable {
@@ -131,6 +135,12 @@ struct GroupDetailView: View {
                 NoticeCard(GroupNotices.notice(isDeleted: group.isDeleted))
             }
 
+            if let keyAlert = viewModel.keyAlert {
+                KeyChangeNotice(memberName: keyAlert.memberName) {
+                    isVerifyingKey = true
+                }
+            }
+
             if viewModel.unreadableExpenseCount > 0 {
                 NoticeCard(
                     String(
@@ -153,6 +163,7 @@ struct GroupDetailView: View {
         .padding(.vertical, 8)
         .animation(.default, value: viewModel.group?.isLeft)
         .animation(.default, value: viewModel.unreadableExpenseCount)
+        .animation(.default, value: viewModel.keyAlert)
     }
 
     @ViewBuilder

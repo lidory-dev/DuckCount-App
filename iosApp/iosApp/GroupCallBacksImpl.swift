@@ -249,6 +249,69 @@ final class GroupCallBacksImpl: GroupCallBacks {
             }
         }
     }
+
+    func keyAlert(groupId: String) -> AsyncStream<GroupList.GroupKeyAlert?> {
+        stream(management.keyAlert(groupUuid: groupId)) { value in
+            (value as? Shared.GroupKeyAlert).map { GroupList.GroupKeyAlert(memberName: $0.memberName, isCreator: $0.isCreator) }
+        }
+    }
+
+    func keyCheck(groupId: String) async -> GroupList.KeyCheck {
+        do {
+            return try await management.keyCheck(groupUuid: groupId).keyCheck
+        } catch {
+            return .failed(.unknown)
+        }
+    }
+
+    func confirmKey(groupId: String, safetyNumber: String) async -> GroupList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("confirm key") { [management] in
+            do {
+                return try await management.confirmKey(groupUuid: groupId, safetyNumber: safetyNumber)?.keyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+
+    func rejectKey(groupId: String) async -> GroupList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("reject key") { [management] in
+            do {
+                return try await management.rejectKey(groupUuid: groupId)?.keyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+}
+
+extension Shared.KeyCheck {
+    fileprivate var keyCheck: GroupList.KeyCheck {
+        switch self {
+        case let found as KeyCheckFound:
+            .found(safetyNumber: found.safetyNumber, wasVerified: found.wasVerified)
+        case is KeyCheckWaiting:
+            .waiting
+        case is KeyCheckNothingToVerify:
+            .nothingToVerify
+        case let failed as KeyCheckFailed:
+            .failed(failed.failure.keyChangeFailure)
+        default:
+            .failed(.unknown)
+        }
+    }
+}
+
+extension Shared.KeyChangeFailure {
+    fileprivate var keyChangeFailure: GroupList.KeyChangeFailure {
+        switch self {
+        case .noInternet: .noInternet
+        case .serverUnreachable: .serverUnreachable
+        case .backup: .backup
+        case .keyChanged: .keyChanged
+        default: .unknown
+        }
+    }
 }
 
 extension Shared.Currency {
@@ -314,6 +377,7 @@ extension Shared.GroupFailure {
         case .rateLimited: .rateLimited
         case .awaitingOwner: .awaitingOwner
         case .awaitingConfirmation: .awaitingConfirmation
+        case .keyChanged: .keyChanged
         default: .unknown
         }
     }
@@ -335,6 +399,7 @@ extension Shared.GroupEditFailure {
         switch self {
         case .changePending: .changePending
         case .awaitingConfirmation: .failure(.awaitingConfirmation)
+        case .keyChanged: .failure(.keyChanged)
         case .outdated: .outdated
         case .unchanged: .unchanged
         case .noInternet: .failure(.noInternet)

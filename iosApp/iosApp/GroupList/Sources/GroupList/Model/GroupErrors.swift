@@ -22,6 +22,9 @@ public enum GroupFailure: Error, Hashable, Sendable {
     /// The group, rejoined after a log-in, waits for a member to confirm it before taking this.
     case awaitingConfirmation
 
+    /// A member's key in the group changed, and the group waits for the user to verify it.
+    case keyChanged
+
     case unknown
 }
 

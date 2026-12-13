@@ -77,6 +77,9 @@ public enum ExpenseWriteError: Error, Hashable, Sendable {
     /// The expense's group, rejoined after a log-in, waits for a member to confirm it.
     case awaitingConfirmation
 
+    /// A member's key in the expense's group changed, and the group waits for the user to verify it.
+    case keyChanged
+
     /// The server took too many changes from the user.
     case rateLimited
 
@@ -107,7 +110,9 @@ public enum ExpenseWriteError: Error, Hashable, Sendable {
         case .awaitingOwner:
             String(localized: "The group is waiting for its owner to come online, please try again later.", bundle: .module)
         case .awaitingConfirmation:
-            String(localized: "The group is being confirmed by its members after your sign-in, please try again in a minute.", bundle: .module)
+            String(localized: "The group is being confirmed by its members, please try again in a minute.", bundle: .module)
+        case .keyChanged:
+            String(localized: "A member’s key changed in this group. Verify it from the group before adding anything.", bundle: .module)
         case .rateLimited:
             String(localized: "Too many changes, please try again later.", bundle: .module)
         case .unknown:

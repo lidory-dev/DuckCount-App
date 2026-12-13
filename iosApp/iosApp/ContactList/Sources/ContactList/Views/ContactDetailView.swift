@@ -36,6 +36,23 @@ public struct ContactDetailView: View {
             }
             .appCardRows()
 
+            if viewModel.hasKeyAlert {
+                Section {
+                    NavigationLink {
+                        ContactKeyVerificationView(contactId: viewModel.contactId, callBacks: callBacks)
+                            .appBackground()
+                    } label: {
+                        Label {
+                            Text("\(name)’s key changed in your conversation. Nothing they send is read until you verify it.", bundle: .module)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                        }
+                        .foregroundStyle(AppColors.error)
+                    }
+                }
+                .appCardRows()
+            }
+
             if viewModel.isContact {
                 Section {
                     NavigationLink {

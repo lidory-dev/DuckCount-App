@@ -292,6 +292,40 @@ struct NoticeCard: View {
     }
 }
 
+/// Tells the user that a change in the group holds `memberName`, or a member whose name the device
+/// has yet to read, under a key this phone does not trust for them, and that nothing goes into the
+/// group until they verified it, which its button leads to, as Android's `KeyChangeNotice`.
+struct KeyChangeNotice: View {
+    let memberName: String?
+    let onVerify: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            Label {
+                Group {
+                    if let memberName {
+                        Text("\(memberName)’s key changed in this group. Nothing can be added to it until you verify the key.", bundle: .module)
+                    } else {
+                        Text("A member’s key changed in this group. Nothing can be added to it until you verify the key.", bundle: .module)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+
+            Button(action: onVerify) {
+                Text("Verify", bundle: .module)
+                    .bold()
+            }
+        }
+        .font(.app(.subheadline))
+        .foregroundStyle(AppColors.onErrorContainer)
+        .padding(12)
+        .background(AppColors.errorContainer, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 /// Marks the member who created the group, and owns it for as long as it exists, as Android's
 /// `OwnerLabel`.
 struct OwnerLabel: View {

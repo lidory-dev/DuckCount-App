@@ -99,6 +99,45 @@ public protocol GroupCallBacks: AnyObject {
 
     /// Records that `debtorUuid` paid the user `amount`, settling what they owed them in the group.
     func recordSettlement(groupId: String, debtorUuid: String, amount: String) async -> GroupFailure?
+
+    /// The group's key-change alert, or nil while it has none: a change there holds a member under a
+    /// key this phone does not trust for them, and nothing is written in the group until the user
+    /// verified it.
+    func keyAlert(groupId: String) -> AsyncStream<GroupKeyAlert?>
+
+    /// Reads the key the group's alert is about, and what there is to verify of it, asking another
+    /// member's phone for the group's details when the key is read from those.
+    func keyCheck(groupId: String) async -> KeyCheck
+
+    /// Settles the group's alert as the user compared `safetyNumber` with the member: their key is
+    /// trusted from then on, and the group rejoined under it. Returns nil once settled.
+    func confirmKey(groupId: String, safetyNumber: String) async -> KeyChangeFailure?
+
+    /// Settles the group's alert as the user found the key not the member's, or had none to verify:
+    /// they leave the group, or, its creator, remove the member. Returns nil once settled.
+    func rejectKey(groupId: String) async -> KeyChangeFailure?
+}
+
+/// No key-change alert, for callbacks that know of none, the previews and the tests'.
+public extension GroupCallBacks {
+    func keyAlert(groupId: String) -> AsyncStream<GroupKeyAlert?> {
+        AsyncStream { continuation in
+            continuation.yield(nil)
+            continuation.finish()
+        }
+    }
+
+    func keyCheck(groupId: String) async -> KeyCheck {
+        .nothingToVerify
+    }
+
+    func confirmKey(groupId: String, safetyNumber: String) async -> KeyChangeFailure? {
+        .unknown
+    }
+
+    func rejectKey(groupId: String) async -> KeyChangeFailure? {
+        .unknown
+    }
 }
 
 /// The screens of other features the group screens lead to, which the app provides, this package

@@ -4,7 +4,7 @@ import Testing
 @testable import GroupList
 
 private let failures: [GroupFailure] = [
-    .noInternet, .timeout, .serverUnreachable, .groupLeft, .rateLimited, .awaitingOwner, .awaitingConfirmation, .unknown,
+    .noInternet, .timeout, .serverUnreachable, .groupLeft, .rateLimited, .awaitingOwner, .awaitingConfirmation, .keyChanged, .unknown,
 ]
 private let refusals: [MemberRefusal] = [.notContacts, .identityChanged, .unreachable, .deleted]
 
@@ -24,7 +24,11 @@ struct MessageTests {
         )
         #expect(
             GroupFailure.awaitingConfirmation.message
-                == String(localized: "The group is being confirmed by its members after your sign-in, please try again in a minute", bundle: .module)
+                == String(localized: "The group is being confirmed by its members, please try again in a minute", bundle: .module)
+        )
+        #expect(
+            GroupFailure.keyChanged.message
+                == String(localized: "A member’s key changed in this group. Verify it from the group first", bundle: .module)
         )
         #expect(GroupFailure.unknown.message == String(localized: "Something went wrong, please try again", bundle: .module))
     }

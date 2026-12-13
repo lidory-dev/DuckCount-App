@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@’s key changed in your conversation. Nothing they send is read until you verify it." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de %@ a changé dans votre conversation. Rien de ce que cette personne envoie n’est lu tant que vous ne l’avez pas vérifiée."
+          }
+        }
+      }
+    },
+    "%@’s phone used a key your phone doesn’t know in your conversation. Either their key really changed, or someone is passing their own key off as theirs." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le téléphone de %@ a utilisé dans votre conversation une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne."
+          }
+        }
+      }
+    },
     "A contact who reinstalls DuckCount or changes phones keeps the same safety number, so someone may be trying to intercept what you share with this contact. As a precaution, DuckCount no longer sends them anything or accepts anything from them." : {
       "localizations" : {
         "fr" : {
@@ -47,6 +67,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bloquer"
+          }
+        }
+      }
+    },
+    "Block %@" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquer %@"
           }
         }
       }
@@ -101,12 +131,32 @@
         }
       }
     },
+    "Check again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revérifier"
+          }
+        }
+      }
+    },
     "Clear verification" : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Annuler la vérification"
+          }
+        }
+      }
+    },
+    "Compare these digits with the ones %@’s phone shows for you, in person or on a call you trust." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparez ces chiffres avec ceux que le téléphone de %@ affiche pour vous, en personne ou lors d’un appel de confiance."
           }
         }
       }
@@ -181,6 +231,26 @@
         }
       }
     },
+    "If the digits match, this key replaces %@’s key everywhere on this phone: any other group or conversation still holding the old one will ask you again." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si les chiffres correspondent, cette clé remplace celle de %@ partout sur ce téléphone : tout autre groupe ou conversation qui garde l’ancienne vous le redemandera."
+          }
+        }
+      }
+    },
+    "Key change" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changement de clé"
+          }
+        }
+      }
+    },
     "Letters and digits only" : {
       "localizations" : {
         "fr" : {
@@ -227,6 +297,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aucun utilisateur bloqué"
+          }
+        }
+      }
+    },
+    "No connection, check your network and try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas de connexion, vérifiez votre réseau et réessayez"
           }
         }
       }
@@ -331,6 +411,16 @@
         }
       }
     },
+    "Something went wrong, please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une erreur est survenue, réessayez"
+          }
+        }
+      }
+    },
     "The contact could not be deleted, please try again." : {
       "localizations" : {
         "fr" : {
@@ -361,12 +451,52 @@
         }
       }
     },
+    "The digits don’t match" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les chiffres ne correspondent pas"
+          }
+        }
+      }
+    },
+    "The digits match" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les chiffres correspondent"
+          }
+        }
+      }
+    },
+    "The key changed again. Compare the new digits" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé a encore changé. Comparez les nouveaux chiffres"
+          }
+        }
+      }
+    },
     "The safety number could not be shown." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Le numéro de sécurité n’a pas pu être affiché."
+          }
+        }
+      }
+    },
+    "The server couldn’t be reached, please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur est injoignable, réessayez"
           }
         }
       }
@@ -437,6 +567,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cette demande de contact n’existe plus."
+          }
+        }
+      }
+    },
+    "This key can no longer be tied to the change that raised the alert, so there’s nothing to compare. Your phone keeps trusting the key it had for %@." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette clé ne peut plus être rattachée au changement qui a déclenché l’alerte : il n’y a rien à comparer. Votre téléphone garde la clé qu’il connaissait pour %@."
+          }
+        }
+      }
+    },
+    "this person" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cette personne"
           }
         }
       }
@@ -551,6 +701,16 @@
         }
       }
     },
+    "Verify %@’s key" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier la clé de %@"
+          }
+        }
+      }
+    },
     "Verify safety number" : {
       "localizations" : {
         "fr" : {
@@ -611,12 +771,42 @@
         }
       }
     },
+    "You had verified %@’s previous key. Unless they replaced their phone or their account, someone may be standing between you." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous aviez vérifié la clé précédente de %@. À moins qu’il ou elle n’ait changé de téléphone ou de compte, quelqu’un s’est peut-être placé entre vous."
+          }
+        }
+      }
+    },
     "Your contacts need a username to add you, and you need one to add them.\n\nReserve yours to start building your contact list." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vos contacts ont besoin de votre nom d’utilisateur pour vous ajouter, et vous avez besoin du leur pour les ajouter.\n\nRéservez le vôtre pour commencer à constituer votre liste de contacts."
+          }
+        }
+      }
+    },
+    "Your conversation with %@ will be deleted, and they’ll be blocked on this phone. Your phone keeps trusting the key it had for them." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre conversation avec %@ sera supprimée, et cette personne sera bloquée sur ce téléphone. Votre téléphone garde la clé qu’il connaissait pour elle."
+          }
+        }
+      }
+    },
+    "Your phone now trusts this key, but your backup couldn’t be updated. Please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone fait maintenant confiance à cette clé, mais votre sauvegarde n’a pas pu être mise à jour. Réessayez"
           }
         }
       }

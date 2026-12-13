@@ -34,6 +34,9 @@ final class GroupDetailViewModel: ObservableObject {
     /// How many of the group's expenses this device cannot read yet, which the balances leave out.
     @Published private(set) var unreadableExpenseCount = 0
 
+    /// The group's key-change alert, which nothing is added to the group before it is settled.
+    @Published private(set) var keyAlert: GroupKeyAlert?
+
     /// True once the device holds the group no more: its owner deleted it from here, the user
     /// deleted it from this device, or the server refused its creation. A state rather than an
     /// event: it can happen while the app is in the background, and the screen closes once the
@@ -45,6 +48,7 @@ final class GroupDetailViewModel: ObservableObject {
     private let callBacks: any GroupCallBacks
     private let groupTask = TaskHandle()
     private let unreadableTask = TaskHandle()
+    private let keyAlertTask = TaskHandle()
 
     init(groupId: String, callBacks: any GroupCallBacks) {
         self.groupId = groupId
@@ -60,6 +64,10 @@ final class GroupDetailViewModel: ObservableObject {
 
         follow(callBacks.unreadableExpenseCount(groupId: groupId), owner: self, into: unreadableTask) { owner, count in
             owner.unreadableExpenseCount = count
+        }
+
+        follow(callBacks.keyAlert(groupId: groupId), owner: self, into: keyAlertTask) { owner, alert in
+            owner.keyAlert = alert
         }
     }
 

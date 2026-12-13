@@ -133,6 +133,7 @@ final class Notifier: NSObject, SyncAnnouncer, @unchecked Sendable {
             delivered: delivered
         )
         await postGroups(announcements)
+        await postKeyChanges(announcements.keyChanges)
         await postExpenseArrivals(announcements.expenseArrivals, delivered: delivered)
         await postExpenseChanges(announcements.expenseChanges, delivered: delivered)
         await postGroupExpenses(announcements.groupExpenseUpdates, delivered: delivered)
@@ -210,6 +211,36 @@ final class Notifier: NSObject, SyncAnnouncer, @unchecked Sendable {
                     ?? text("push.groupDeleted.text.unknown", deletion.title),
                 category: .groupDeleted
             )
+        }
+    }
+
+    /// One per group, or per contact, a key changed in: nothing goes into the group, nor is read
+    /// from the contact, until the user verified it, as Android's `GroupNotifier.notifyKeyChanges`.
+    private func postKeyChanges(_ keyChanges: [KeyChangeAnnouncement]) async {
+        for keyChange in keyChanges {
+            if let groupUuid = keyChange.groupUuid {
+                let title = keyChange.groupTitle ?? ""
+
+                await postGroup(
+                    groupUuid,
+                    title: text("push.keyChange.title"),
+                    body: keyChange.memberName.map { text("push.keyChange.text", $0, title) }
+                        ?? text("push.keyChange.text.unknown", title),
+                    category: .keyChange
+                )
+            } else {
+                await post(
+                    id: "key-change:" + keyChange.memberUuid,
+                    title: text("push.keyChange.title"),
+                    body: keyChange.memberName.map { text("push.keyChange.contact.text", $0) }
+                        ?? text("push.keyChange.contact.text.unknown"),
+                    thread: "contacts",
+                    category: .keyChange,
+                    tab: .contactList,
+                    opening: .contact(keyChange.memberUuid),
+                    isQuiet: false
+                )
+            }
         }
     }
 
@@ -595,6 +626,7 @@ private enum Category: String, CaseIterable {
     case groupExpenseAdded
     case groupExpenseChanged
     case groupExpenses
+    case keyChange
 
     var category: UNNotificationCategory {
         UNNotificationCategory(
@@ -618,6 +650,7 @@ private enum Category: String, CaseIterable {
         case .groupExpenseAdded: "push.groupExpenseAdded.locked"
         case .groupExpenseChanged: "push.groupExpenseChanged.locked"
         case .groupExpenses: "push.groupExpenses.locked"
+        case .keyChange: "push.keyChange.locked"
         }
     }
 }

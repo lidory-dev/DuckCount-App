@@ -164,6 +164,69 @@ final class ContactCallBacksImpl: ContactCallBacks {
             return .unknown
         }
     }
+
+    func keyAlert(of contactId: String) -> AsyncStream<Bool> {
+        stream(contacts.hasKeyAlert(userUuid: contactId)) { value in
+            (value as? KotlinBoolean)?.boolValue ?? false
+        }
+    }
+
+    func keyCheck(contactId: String) async -> ContactList.KeyCheck {
+        do {
+            return try await contacts.keyCheck(userUuid: contactId).contactKeyCheck
+        } catch {
+            return .failed(.unknown)
+        }
+    }
+
+    func confirmKey(contactId: String, safetyNumber: String) async -> ContactList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("confirm contact key") { [contacts] in
+            do {
+                return try await contacts.confirmKey(userUuid: contactId, safetyNumber: safetyNumber)?.contactKeyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+
+    func rejectKey(contactId: String) async -> ContactList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("reject contact key") { [contacts] in
+            do {
+                return try await contacts.rejectKey(userUuid: contactId)?.contactKeyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+}
+
+extension Shared.KeyCheck {
+    fileprivate var contactKeyCheck: ContactList.KeyCheck {
+        switch self {
+        case let found as KeyCheckFound:
+            .found(safetyNumber: found.safetyNumber, wasVerified: found.wasVerified)
+        case is KeyCheckWaiting:
+            .waiting
+        case is KeyCheckNothingToVerify:
+            .nothingToVerify
+        case let failed as KeyCheckFailed:
+            .failed(failed.failure.contactKeyChangeFailure)
+        default:
+            .failed(.unknown)
+        }
+    }
+}
+
+extension Shared.KeyChangeFailure {
+    fileprivate var contactKeyChangeFailure: ContactList.KeyChangeFailure {
+        switch self {
+        case .noInternet: .noInternet
+        case .serverUnreachable: .serverUnreachable
+        case .backup: .backup
+        case .keyChanged: .keyChanged
+        default: .unknown
+        }
+    }
 }
 
 extension Shared.User {

@@ -51,6 +51,108 @@
         }
       }
     },
+    "push.keyChange.contact.text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@’s key changed in your conversation. Verify it from their contact page"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de %@ a changé dans votre conversation. Vérifiez-la depuis sa fiche contact"
+          }
+        }
+      }
+    },
+    "push.keyChange.contact.text.unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A contact’s key changed in your conversation. Verify it from their contact page"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’un contact a changé dans votre conversation. Vérifiez-la depuis sa fiche contact"
+          }
+        }
+      }
+    },
+    "push.keyChange.locked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Someone’s key changed. Open the app to verify it"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de quelqu’un a changé. Ouvrez l’application pour la vérifier"
+          }
+        }
+      }
+    },
+    "push.keyChange.text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@’s key changed in “%2$@”. Verify it before adding anything"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de %1$@ a changé dans « %2$@ ». Vérifiez-la avant d’y ajouter quoi que ce soit"
+          }
+        }
+      }
+    },
+    "push.keyChange.text.unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A member’s key changed in “%@”. Verify it before adding anything"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’un membre a changé dans « %@ ». Vérifiez-la avant d’y ajouter quoi que ce soit"
+          }
+        }
+      }
+    },
+    "push.keyChange.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key changed"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clé modifiée"
+          }
+        }
+      }
+    },
     "Settings" : {
       "localizations" : {
         "fr" : {

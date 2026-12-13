@@ -21,7 +21,9 @@ extension GroupFailure {
         case .awaitingOwner:
             String(localized: "The group is waiting for its owner to come online, please try again later", bundle: .module)
         case .awaitingConfirmation:
-            String(localized: "The group is being confirmed by its members after your sign-in, please try again in a minute", bundle: .module)
+            String(localized: "The group is being confirmed by its members, please try again in a minute", bundle: .module)
+        case .keyChanged:
+            String(localized: "A member’s key changed in this group. Verify it from the group first", bundle: .module)
         case .unknown:
             String(localized: "Something went wrong, please try again", bundle: .module)
         }

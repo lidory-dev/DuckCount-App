@@ -348,6 +348,7 @@ extension ExpenseWriteFailure {
         case .creationPending: .creationPending
         case .awaitingOwner: .awaitingOwner
         case .awaitingConfirmation: .awaitingConfirmation
+        case .keyChanged: .keyChanged
         case .rateLimited: .rateLimited
         default: .unknown
         }

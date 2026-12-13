@@ -72,4 +72,41 @@ public protocol ContactCallBacks: AnyObject {
 
     /// Sends a contact request to whoever reserved the discovery `username`. Returns nil once sent.
     func sendRequest(username: String) async -> AddContactError?
+
+    /// Whether the conversation with `contactId` has a key-change alert: their phone used a key in it
+    /// that this phone does not trust for them, and nothing they send is read until the user verified it.
+    func keyAlert(of contactId: String) -> AsyncStream<Bool>
+
+    /// Reads the key the alert of the conversation with `contactId` is about, and what there is to verify of it.
+    func keyCheck(contactId: String) async -> KeyCheck
+
+    /// Settles the alert as the user compared `safetyNumber` with the contact: their key is trusted
+    /// from then on, and the conversation started again under it. Returns nil once settled.
+    func confirmKey(contactId: String, safetyNumber: String) async -> KeyChangeFailure?
+
+    /// Settles the alert as the user found the key not theirs: the conversation goes, and they are
+    /// blocked. Returns nil once settled.
+    func rejectKey(contactId: String) async -> KeyChangeFailure?
+}
+
+/// No key-change alert, for callbacks that know of none, the previews and the tests'.
+public extension ContactCallBacks {
+    func keyAlert(of contactId: String) -> AsyncStream<Bool> {
+        AsyncStream { continuation in
+            continuation.yield(false)
+            continuation.finish()
+        }
+    }
+
+    func keyCheck(contactId: String) async -> KeyCheck {
+        .nothingToVerify
+    }
+
+    func confirmKey(contactId: String, safetyNumber: String) async -> KeyChangeFailure? {
+        .unknown
+    }
+
+    func rejectKey(contactId: String) async -> KeyChangeFailure? {
+        .unknown
+    }
 }

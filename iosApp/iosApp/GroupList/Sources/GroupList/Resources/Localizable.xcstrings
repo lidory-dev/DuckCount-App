@@ -31,6 +31,26 @@
         }
       }
     },
+    "%@ will be removed from the group, and your phone keeps trusting the key it had for them." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne."
+          }
+        }
+      }
+    },
+    "%@’s key changed in this group. Nothing can be added to it until you verify the key." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de %@ a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée."
+          }
+        }
+      }
+    },
     "%lld expenses can’t be read on this device yet, so the balances leave them out" : {
       "localizations" : {
         "en" : {
@@ -651,6 +671,36 @@
         }
       }
     },
+    "A change in this group gives %@ a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un changement dans ce groupe donne à %@ une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne."
+          }
+        }
+      }
+    },
+    "A member’s key changed in this group. Nothing can be added to it until you verify the key." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’un membre a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée."
+          }
+        }
+      }
+    },
+    "A member’s key changed in this group. Verify it from the group first" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’un membre a changé dans ce groupe. Vérifiez-la d’abord depuis le groupe"
+          }
+        }
+      }
+    },
     "A title is mandatory" : {
       "localizations" : {
         "fr" : {
@@ -717,6 +767,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Annuler"
+          }
+        }
+      }
+    },
+    "Check again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revérifier"
+          }
+        }
+      }
+    },
+    "Compare these digits with the ones %@’s phone shows for you, in person or on a call you trust." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparez ces chiffres avec ceux que le téléphone de %@ affiche pour vous, en personne ou lors d’un appel de confiance."
           }
         }
       }
@@ -951,6 +1021,16 @@
         }
       }
     },
+    "If the digits match, this key replaces %@’s key everywhere on this phone: any other group or conversation still holding the old one will ask you again." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si les chiffres correspondent, cette clé remplace celle de %@ partout sur ce téléphone : tout autre groupe ou conversation qui garde l’ancienne vous le redemandera."
+          }
+        }
+      }
+    },
     "Its expenses and balances are erased from the server, even if some are unsettled, and are no longer tracked. Members keep a read-only copy on their phones, but it’s gone from yours. This can’t be undone." : {
       "localizations" : {
         "fr" : {
@@ -977,6 +1057,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continuer à modifier"
+          }
+        }
+      }
+    },
+    "Key change" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changement de clé"
           }
         }
       }
@@ -1017,16 +1107,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chargement"
-          }
-        }
-      }
-    },
-    "The group is being confirmed by its members after your sign-in, please try again in a minute" : {
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le groupe est en cours de confirmation par ses membres après votre connexion, réessayez dans une minute"
           }
         }
       }
@@ -1197,6 +1277,16 @@
         }
       }
     },
+    "Remove %@" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer %@"
+          }
+        }
+      }
+    },
     "Remove %@ from “%@”?" : {
       "localizations" : {
         "fr" : {
@@ -1213,6 +1303,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retirer du groupe"
+          }
+        }
+      }
+    },
+    "Safety number: %@" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Numéro de sécurité : %@"
           }
         }
       }
@@ -1307,6 +1407,26 @@
         }
       }
     },
+    "The digits don’t match" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les chiffres ne correspondent pas"
+          }
+        }
+      }
+    },
+    "The digits match" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les chiffres correspondent"
+          }
+        }
+      }
+    },
     "The group already has this title and description" : {
       "localizations" : {
         "fr" : {
@@ -1323,6 +1443,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Le groupe pourra être modifié dès que sa dernière modification sera parvenue au serveur"
+          }
+        }
+      }
+    },
+    "The group is being confirmed by its members, please try again in a minute" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le groupe est en cours de confirmation par ses membres, réessayez dans une minute"
           }
         }
       }
@@ -1367,6 +1497,16 @@
         }
       }
     },
+    "The key changed again. Compare the new digits" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé a encore changé. Comparez les nouveaux chiffres"
+          }
+        }
+      }
+    },
     "The owner deleted this group. What you had of it stays on this device, read-only." : {
       "localizations" : {
         "fr" : {
@@ -1387,6 +1527,16 @@
         }
       }
     },
+    "The server couldn’t be reached, please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur est injoignable, réessayez"
+          }
+        }
+      }
+    },
     "The server is unreachable, please try again later" : {
       "localizations" : {
         "fr" : {
@@ -1403,6 +1553,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Le serveur a mis trop de temps à répondre, réessayez plus tard"
+          }
+        }
+      }
+    },
+    "This key can no longer be tied to the change that raised the alert, so there’s nothing to compare. Your phone keeps trusting the key it had for %@." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette clé ne peut plus être rattachée au changement qui a déclenché l’alerte : il n’y a rien à comparer. Votre téléphone garde la clé qu’il connaissait pour %@."
+          }
+        }
+      }
+    },
+    "this member" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ce membre"
           }
         }
       }
@@ -1497,6 +1667,26 @@
         }
       }
     },
+    "Verify" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier"
+          }
+        }
+      }
+    },
+    "Verify %@’s key" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier la clé de %@"
+          }
+        }
+      }
+    },
     "View profile" : {
       "localizations" : {
         "fr" : {
@@ -1547,6 +1737,16 @@
         }
       }
     },
+    "You had verified %@’s previous key. Unless they replaced their phone or their account, someone may be standing between you." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous aviez vérifié la clé précédente de %@. À moins qu’il ou elle n’ait changé de téléphone ou de compte, quelqu’un s’est peut-être placé entre vous."
+          }
+        }
+      }
+    },
     "You owe %@ %@" : {
       "localizations" : {
         "fr" : {
@@ -1557,12 +1757,42 @@
         }
       }
     },
+    "Your phone asked another member’s phone for the group’s details. Check again in a moment." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone a demandé les informations du groupe au téléphone d’un autre membre. Revérifiez dans un instant."
+          }
+        }
+      }
+    },
+    "Your phone now trusts this key, but your backup couldn’t be updated. Please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone fait maintenant confiance à cette clé, mais votre sauvegarde n’a pas pu être mise à jour. Réessayez"
+          }
+        }
+      }
+    },
     "Your safety number with this member has changed, so the request was not sent" : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre numéro de sécurité avec ce membre a changé, la demande n’a pas été envoyée"
+          }
+        }
+      }
+    },
+    "You’ll leave the group, and your phone keeps trusting the key it had for %@. Only the person who created the group can add you back." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous quitterez le groupe, et votre téléphone garde la clé qu’il connaissait pour %@. Seule la personne qui a créé le groupe peut vous y rajouter."
           }
         }
       }

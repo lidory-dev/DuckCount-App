@@ -25,6 +25,9 @@ final class ContactDetailViewModel: ObservableObject {
     /// Where the user stands with checking the contact's identity, nil until known.
     @Published private(set) var verification: ContactVerification?
 
+    /// Whether the conversation with them has a key-change alert, which the user settles from its own screen.
+    @Published private(set) var hasKeyAlert = false
+
     /// Whether the contact is being removed, which the user cannot start twice, nor block them meanwhile.
     @Published private(set) var isRemoving = false
 
@@ -44,6 +47,7 @@ final class ContactDetailViewModel: ObservableObject {
     private let callBacks: any ContactCallBacks
     private let contactTask = TaskHandle()
     private let verificationTask = TaskHandle()
+    private let keyAlertTask = TaskHandle()
 
     init(contactId: String, callBacks: any ContactCallBacks) {
         self.contactId = contactId
@@ -55,6 +59,10 @@ final class ContactDetailViewModel: ObservableObject {
 
         follow(callBacks.verification(of: contactId), owner: self, into: verificationTask) { owner, verification in
             owner.verification = verification
+        }
+
+        follow(callBacks.keyAlert(of: contactId), owner: self, into: keyAlertTask) { owner, hasKeyAlert in
+            owner.hasKeyAlert = hasKeyAlert
         }
     }
 
