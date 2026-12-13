@@ -915,7 +915,8 @@ class GroupSync internal constructor(
      * the server deletes those of the Commits it reverts, so that one opening under this device's
      * key, to the key it holds of [epoch] when it holds it, says the Commit it took is the one the
      * server holds, and none opening, with any listed, says it was replaced. None listed says
-     * nothing, and the Commit is taken as handed back.
+     * nothing, and the Commit is taken as handed back; so does a `404`, which the server answers a
+     * former member, whose removal is among the messages after it.
      */
     private suspend fun isReplacement(
         groupUuid: String,
@@ -935,6 +936,7 @@ class GroupSync internal constructor(
 
         val links = when (val listed = keyLinks(groupUuid)) {
             is Result.Success -> listed.data.filter { it.generation == epoch + 1 && it.publisherUuid != selfUuid }
+            Result.Error(NetworkError.NOT_FOUND) -> emptyList()
             is Result.Error -> return listed
         }
 

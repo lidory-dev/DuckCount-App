@@ -263,7 +263,7 @@ class GroupKeyAlertTest {
         assertNull(carolDevice.sync().failure)
         assertNull(bobDevice.sync().failure)
 
-        aliceRemovesDave()
+        aliceRemoves(userUuid = DAVE)
         assertNull(carolDevice.sync().failure)
         assertNull(bobDevice.sync().failure)
 
@@ -837,6 +837,37 @@ class GroupKeyAlertTest {
         }
 
     /**
+     * Bob's update, which Carol's device took before version 6 recorded its message, is handed back
+     * as its acknowledgement was lost, with Alice's removal of Carol after it: the server answers her
+     * request for the links with a `404`, as it does a former member, which tells no replacement, and
+     * her removal is read.
+     */
+    @Test
+    fun `a Commit handed back to a member removed since is no replacement and the removal is read`() =
+        runBlocking<Unit> {
+            bobDevice.renew()
+
+            carolDevice.losesAcknowledgements = true
+            carolDevice.sync()
+            carolDevice.losesAcknowledgements = false
+
+            carolDevice.keys[2L] = carolDevice.keys.getValue(2L).takenUnknowingly()
+
+            assertNull(aliceDevice.sync().failure)
+
+            aliceRemoves(userUuid = CAROL)
+
+            assertEquals(2, server.messagesTo(CAROL).size)
+            assertEquals(Result.Error(NetworkError.NOT_FOUND), server.links(userUuid = CAROL))
+
+            val pass = carolDevice.sync()
+
+            assertNull(pass.failure)
+            assertTrue(carolDevice.group().isLeft)
+            assertEquals(listOf(GROUP), pass.removed.map { it.groupUuid })
+        }
+
+    /**
      * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], under the key of
      * [daveClient], apart from her device's sync, his device standing nowhere.
      */
@@ -856,14 +887,14 @@ class GroupKeyAlertTest {
         on.seats(userUuid = DAVE, commit = added.commit, welcome = added.welcome)
     }
 
-    /** Alice removes Dave from her group, apart from her device's sync. */
-    private suspend fun aliceRemovesDave() {
-        val commit = alice.removeMembersFrom(mlsGroupId = creation.mlsGroupId, userUuids = listOf(DAVE))
+    /** Alice removes [userUuid] from her group, apart from her device's sync. */
+    private suspend fun aliceRemoves(userUuid: String) {
+        val commit = alice.removeMembersFrom(mlsGroupId = creation.mlsGroupId, userUuids = listOf(userUuid))
 
         alice.applyPendingCommitIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
 
         server.stores(commit = commit, senderUuid = ALICE, departedMemberUuids = emptyList())
-        server.members -= DAVE
+        server.members -= userUuid
     }
 
     /**
