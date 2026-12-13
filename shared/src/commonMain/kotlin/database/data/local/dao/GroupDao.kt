@@ -415,6 +415,70 @@ interface GroupDao {
         deleteRejoinConfirmation(groupUuid = groupUuid)
     }
 
+    /**
+     * Forgets the MLS group of the group [groupUuid], whose state the library just deleted, for the
+     * group sync to rejoin it as one brought back after a log-out, see `group.GroupRejoiner`: once
+     * the server stored a Commit in place of the one this device took for [epoch], see
+     * `group.GroupSync`. The keys of the generations past [epoch], derived on the branch the server
+     * dropped, go with it, the one of [epoch] becoming the group's again, so that the links lead
+     * this device to the keys the group holds there instead, see `group.GroupKeyChain`. In one
+     * transaction: a group naming no MLS group while holding those keys would read what its members
+     * seal there under keys of another branch.
+     */
+    @Transaction
+    suspend fun forgetReplacedBranch(groupUuid: String, epoch: Long) {
+        deleteKeysAfter(groupUuid = groupUuid, generation = epoch)
+
+        getKey(groupUuid = groupUuid, generation = epoch)?.let {
+            updateGroupKey(uuid = groupUuid, groupKey = it.groupKey, keyGeneration = epoch)
+        }
+
+        forgetMlsGroup(groupUuid = groupUuid)
+    }
+
+    /**
+     * Forgets the MLS group of the group [groupUuid], whose state the library just deleted, for the
+     * group sync to rejoin it as one brought back after a log-out, see `group.GroupRejoiner`, with
+     * its key-change alert, settled by the user pinning the key anew, see `group.GroupKeyAlerts`,
+     * in one transaction: the alert gone with its group still held would have it read again under a
+     * pin it no longer matches.
+     */
+    @Transaction
+    suspend fun forgetForRejoin(groupUuid: String) {
+        forgetMlsGroup(groupUuid = groupUuid)
+        deleteKeyAlert(groupUuid = groupUuid)
+    }
+
+    /**
+     * Forgets the MLS group of the group [groupUuid], what waits on it and for it: a change of the
+     * user's to its members, which nothing could send from a state deleted, the wait for its owner
+     * and when the user's leaf there is due, which its rejoin sets anew.
+     */
+    @Transaction
+    suspend fun forgetMlsGroup(groupUuid: String) {
+        setMlsGroupId(uuid = groupUuid, mlsGroupId = null)
+        deleteAllMembershipChanges(groupUuid = groupUuid)
+        setAwaitingOwner(uuid = groupUuid, isAwaitingOwner = false)
+        setLeafRenewalDueAt(uuid = groupUuid, leafRenewalDueAt = null)
+    }
+
+    @Query("DELETE FROM GroupKeyEntity WHERE groupUuid = :groupUuid AND generation > :generation")
+    suspend fun deleteKeysAfter(groupUuid: String, generation: Long)
+
+    @Query("DELETE FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
+    suspend fun deleteKeyAlert(groupUuid: String)
+
+    /**
+     * Whether the group [groupUuid] waits on a key-change alert, see
+     * [database.data.local.entity.GroupKeyAlertEntity], which nothing is written in until it is settled.
+     */
+    @Query("SELECT EXISTS (SELECT 1 FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid)")
+    suspend fun hasKeyAlert(groupUuid: String): Boolean
+
+    /** The generation [generation] of the key of the group [groupUuid], when this device holds it. */
+    @Query("SELECT * FROM GroupKeyEntity WHERE groupUuid = :groupUuid AND generation = :generation")
+    suspend fun getKey(groupUuid: String, generation: Long): GroupKeyEntity?
+
     /** Records who may confirm a group rejoined, see [RejoinConfirmationEntity]. */
     @Upsert
     suspend fun upsertRejoinConfirmation(confirmation: RejoinConfirmationEntity)

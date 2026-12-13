@@ -68,6 +68,12 @@ enum class GroupCreationFailure {
      */
     AWAITING_CONFIRMATION,
 
+    /**
+     * A member's key in the group is not the one this device pinned for them, and nothing is
+     * written in the group until the user verified it, from the group's screen.
+     */
+    KEY_CHANGED,
+
     /** Anything else: nothing the user can act on, and nothing worth explaining in detail. */
     UNKNOWN,
 }
@@ -99,6 +105,7 @@ fun GroupCreationFailure.messageRes(): Int = when (this) {
     GroupCreationFailure.RATE_LIMITED -> R.string.group_creation_error_rate_limited
     GroupCreationFailure.AWAITING_OWNER -> R.string.group_creation_error_awaiting_owner
     GroupCreationFailure.AWAITING_CONFIRMATION -> R.string.group_creation_error_awaiting_confirmation
+    GroupCreationFailure.KEY_CHANGED -> R.string.group_creation_error_key_changed
     GroupCreationFailure.UNKNOWN -> R.string.group_creation_error_unknown
 }
 

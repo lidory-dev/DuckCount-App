@@ -211,6 +211,8 @@ suspend fun SharedGroupMembershipError.toMembershipChangeError(
         SharedGroupMembershipError.AwaitingConfirmation ->
             MembershipChangeError.Failure(GroupCreationFailure.AWAITING_CONFIRMATION)
 
+        SharedGroupMembershipError.KeyChanged -> MembershipChangeError.Failure(GroupCreationFailure.KEY_CHANGED)
+
         SharedGroupMembershipError.NoSession,
         SharedGroupMembershipError.DeviceLocked,
         SharedGroupMembershipError.NotCreator,
@@ -245,6 +247,8 @@ fun SharedGroupEditError.toGroupEditError(isOnline: Boolean): GroupEditError = w
     SharedGroupEditError.ChangePending -> GroupEditError.ChangePending
 
     SharedGroupEditError.AwaitingConfirmation -> GroupEditError.Failure(GroupCreationFailure.AWAITING_CONFIRMATION)
+
+    SharedGroupEditError.KeyChanged -> GroupEditError.Failure(GroupCreationFailure.KEY_CHANGED)
 
     SharedGroupEditError.Outdated -> GroupEditError.Outdated
 
@@ -386,6 +390,8 @@ fun GroupExpenseWriteError.toGroupCreationFailure(isOnline: Boolean): GroupCreat
     GroupExpenseWriteError.AwaitingOwner -> GroupCreationFailure.AWAITING_OWNER
 
     GroupExpenseWriteError.AwaitingConfirmation -> GroupCreationFailure.AWAITING_CONFIRMATION
+
+    GroupExpenseWriteError.KeyChanged -> GroupCreationFailure.KEY_CHANGED
 
     GroupExpenseWriteError.NoSession,
     GroupExpenseWriteError.CreationPending,

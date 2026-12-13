@@ -7,7 +7,9 @@ import androidx.room.PrimaryKey
  * A peer this device and the vault pin different MLS identities for.
  *
  * The vault keeps the identity first pinned for each contact, and this device pins them too,
- * neither ever replacing its pin with another. No flow in the app changes an identity, so
+ * neither ever replacing its pin with another but as the user settles a key-change alert, finding
+ * the new key theirs, which replaces both, see [MlsIdentityRepository.repin][mls.MlsIdentityRepository.repin].
+ * No other flow in the app changes an identity, so
  * when the two disagree, one of them was most likely served by somebody other than the peer,
  * and nothing here can tell which. So the peer is blocked: no channel is built to them, no
  * key or request goes to them, none of their requests is accepted, every direct message
@@ -25,7 +27,10 @@ import androidx.room.PrimaryKey
  * [ContactRepository.backUp][database.data.repository.ContactRepository.backUp] finds the
  * vault pinning someone else for a contact it carries there.
  *
- * Only a log-out lifts it, along with the device's pins.
+ * Only a log-out lifts it, along with the device's pins, or the user pinning anew the key a
+ * key-change alert showed for the peer, once they found it theirs, see
+ * [MlsIdentityRepository.repin][mls.MlsIdentityRepository.repin]. Recorded too as the user finds
+ * the key a channel to the peer holds not theirs, see `channel.ChannelKeyAlerts`.
  */
 @Entity
 class IdentityConflictEntity(

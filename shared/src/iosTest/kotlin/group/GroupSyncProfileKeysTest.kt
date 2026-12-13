@@ -5,6 +5,7 @@ import database.data.local.dao.ContactTables
 import database.data.local.dao.MemberProfileTables
 import database.data.local.entity.ContactEntity
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupMemberEntity
 import database.domain.CurrencyCatalog
 import kotlinx.coroutines.runBlocking
@@ -175,6 +176,9 @@ class GroupSyncProfileKeysTest {
         resendScheduler = resends,
     )
 
+    /** The key-change alerts the sync recorded, see [GroupKeyAlertEntity]. */
+    private val keyAlerts = mutableListOf<GroupKeyAlertEntity>()
+
     private val groupSync = GroupSync(
         userUuid = { BOB },
         resendPending = { Result.Success(Unit) },
@@ -240,6 +244,7 @@ class GroupSyncProfileKeysTest {
         readMemberNames = memberProfiles::readNames,
         backUpMemberProfiles = memberProfiles::backUp,
         handOutProfileKey = delivery::handOut,
+        recordKeyAlert = { alert -> keyAlerts.add(alert) },
         rebuildWakeList = {},
         resendScheduler = resends,
     )
@@ -373,11 +378,12 @@ class GroupSyncProfileKeysTest {
             val impostor = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 9 }, store = InMemoryMlsStore())
             val (keys, commit) = aliceAdds(erin, impostor)
 
-            assertEquals(GroupSyncError.IdentityChanged, groupSync.sync(contactsTakenIn = true).failure)
+            assertNull(groupSync.sync(contactsTakenIn = true).failure)
+            assertEquals(listOf(DAVE), keyAlerts.map { it.memberUuid })
             assertEquals(listOf(keys), acknowledged.toList())
             assertFalse(ERIN in tables.rows)
 
-            // Settled as the user would, once Dave told them his key changed.
+            // Settled as the user would, once Dave told them his key changed, see GroupKeyAlerts.
             bob.clearIdentityPin(userUuid = DAVE)
 
             val erinsPost = post(
@@ -602,7 +608,8 @@ class GroupSyncProfileKeysTest {
 
         val pass = groupSync.sync(contactsTakenIn = true)
 
-        assertEquals(GroupSyncError.IdentityChanged, pass.failure)
+        assertNull(pass.failure)
+        assertEquals(listOf(DAVE), keyAlerts.map { it.memberUuid })
         assertTrue(posts.isEmpty())
     }
 

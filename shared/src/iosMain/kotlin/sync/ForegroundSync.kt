@@ -9,6 +9,7 @@ import expense.OneTimeExpenseSync
 import group.GroupExpenseSync
 import group.GroupSync
 import group.GroupSyncError
+import group.KeyChangeAnnouncements
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +69,7 @@ class ForegroundSync(
     private val expenseArrivals: ExpenseArrivals,
     private val expenseChanges: ExpenseChanges,
     private val groupExpenseUpdates: GroupExpenseUpdates,
+    private val keyChangeAnnouncements: KeyChangeAnnouncements,
     private val announcer: SyncAnnouncer,
 ) {
 
@@ -244,6 +246,7 @@ class ForegroundSync(
                     expenseArrivals = expenseArrivals.since(snapshot = before.expenses),
                     expenseChanges = expenseChanges.since(snapshot = before.shown),
                     groupExpenseUpdates = groupExpenseUpdates.of(changes = groupExpenses.changes),
+                    keyChanges = keyChangeAnnouncements.takeUnannounced(),
                 ),
             )
         }

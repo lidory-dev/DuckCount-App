@@ -149,16 +149,18 @@ class ContactBook private constructor(private val entries: JsonObject) {
      * about it, since the mark comes back from the vault along with the contact, see
      * [ContactRepository.restore][database.data.repository.ContactRepository.restore].
      *
-     * A pinned identity is never replaced. No flow in the app changes one, so one that
-     * differs was most likely served by somebody other than the contact, to whichever device
-     * pinned it, and writing it here would hand it to every device that restores from the
-     * book.
+     * A pinned identity is never replaced, but for one among [cleared], a key the user cleared the
+     * pin of for this contact, see [withPinReplaced]. The one flow in the app changing one is the
+     * user's, finding a new key theirs after a key-change alert, so one that differs otherwise was
+     * most likely served by somebody other than the contact, to whichever device pinned it, and
+     * writing it here would hand it to every device that restores from the book.
      */
-    fun with(userUuid: String, contact: VaultContact): ContactBook? {
+    fun with(userUuid: String, contact: VaultContact, cleared: List<ByteArray> = emptyList()): ContactBook? {
         val entry = entries[userUuid] as? JsonObject
         val stored = entry?.takeUnless { it.isFormerContact() } ?: JsonObject(emptyMap())
 
         val storedPin = entry?.key(field = MLS_SIGNATURE_PUBLIC_KEY)
+            ?.takeUnless { key -> cleared.any { it.contentEquals(key) } }
         val pin = contact.mlsSignaturePublicKey
 
         if (storedPin != null && pin != null && !storedPin.contentEquals(pin)) return null
@@ -226,13 +228,19 @@ class ContactBook private constructor(private val entries: JsonObject) {
      * them to, or dropped when it maps them to none, see [withFormerContact].
      *
      * A contact in [added] this book pins another identity for than the one they come with stays
-     * as it held them, and is among the [ContactBookUpdate.conflicting].
+     * as it held them, and is among the [ContactBookUpdate.conflicting], unless that identity is
+     * among those the user cleared the pin of for them, [cleared], see [with].
      */
-    fun withChanges(added: Map<String, VaultContact>, removed: Map<String, String?>): ContactBookUpdate {
+    fun withChanges(
+        added: Map<String, VaultContact>,
+        removed: Map<String, String?>,
+        cleared: Map<String, List<ByteArray>> = emptyMap(),
+    ): ContactBookUpdate {
         val conflicting = mutableSetOf<String>()
 
         val withAdditions = added.entries.fold(this) { book, (userUuid, contact) ->
-            book.with(userUuid = userUuid, contact = contact) ?: book.also { conflicting += userUuid }
+            book.with(userUuid = userUuid, contact = contact, cleared = cleared[userUuid].orEmpty())
+                ?: book.also { conflicting += userUuid }
         }
 
         val updated = removed.entries.fold(withAdditions) { book, (userUuid, fullName) ->
@@ -240,6 +248,24 @@ class ContactBook private constructor(private val entries: JsonObject) {
         }
 
         return ContactBookUpdate(book = updated, conflicting = conflicting)
+    }
+
+    /**
+     * This book with [pinned] as the identity pinned for [userUuid], a contact or a former one,
+     * where it pins [cleared], or null when it pins anything else for them, or nothing: the user
+     * found [pinned] theirs after a key-change alert, comparing safety numbers with them, and
+     * cleared the pin of [cleared], see [mls.MlsIdentityRepository.repin]. Nothing else of the entry
+     * changes: the verified safety number, made for the key cleared, stops counting on its own, see
+     * [contact.SafetyNumbers].
+     */
+    fun withPinReplaced(userUuid: String, cleared: ByteArray, pinned: ByteArray): ContactBook? {
+        val entry = entries[userUuid] as? JsonObject ?: return null
+
+        if (entry.key(field = MLS_SIGNATURE_PUBLIC_KEY)?.contentEquals(cleared) != true) return null
+
+        val replaced = JsonObject(entry + (MLS_SIGNATURE_PUBLIC_KEY to JsonPrimitive(Base64.Default.encode(pinned))))
+
+        return ContactBook(JsonObject(entries + (userUuid to replaced)))
     }
 
     /** The bytes to seal under the key ring, padded so that their length says little of how many there are, see [paddedToBookSize]. */

@@ -138,6 +138,7 @@ private val iosPlatformModule = module {
             contactSync = get(),
             foregroundSync = get(),
             safetyNumbers = get(),
+            channelKeyAlerts = get(),
             networkConnectivity = get(),
         )
     }
@@ -163,6 +164,7 @@ private val iosPlatformModule = module {
             expenseArrivals = get(),
             expenseChanges = get(),
             groupExpenseUpdates = get(),
+            keyChangeAnnouncements = get(),
             announcer = get(),
         )
     }
@@ -187,6 +189,7 @@ private val iosPlatformModule = module {
             groupMembershipChanger = get(),
             groupLeaver = get(),
             groupDeleter = get(),
+            groupKeyAlerts = get(),
             foregroundSync = get(),
             networkConnectivity = get(),
         )

@@ -701,7 +701,8 @@ class GroupMembershipSender internal constructor(
      * there, see [GroupMemberSignatureKeyEntity], rebuilds who may wake the user with them, see
      * [WakeList], and takes [key], the key of the epoch it took the group to, as the group's, the
      * change dropped with it, see [GroupDao.takeCommittedKey], the user's next update in the group
-     * due a period on: the Commit renewed their leaf, see [nextLeafRenewalAfter]. The keys recorded
+     * due a period on: the Commit renewed their leaf, see [nextLeafRenewalAfter]. Recorded as the
+     * user's own, see [GroupKeyEntity.isOwnCommit]. The keys recorded
      * for those a removal took out stay; they themselves go from the wake list there and then,
      * unless they are contacts or in another of the user's groups.
      */
@@ -717,7 +718,7 @@ class GroupMembershipSender internal constructor(
         rebuildWakeList()
 
         takeCommittedKey(
-            GroupKeyEntity(groupUuid = group.uuid, generation = key.epoch, groupKey = key.key),
+            GroupKeyEntity(groupUuid = group.uuid, generation = key.epoch, groupKey = key.key, isOwnCommit = true),
             nextLeafRenewalAfter(now = now()),
         )
     }

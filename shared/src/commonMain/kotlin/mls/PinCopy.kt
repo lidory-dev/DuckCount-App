@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -29,7 +30,17 @@ interface PinCopyStore {
     /** Replaces the copy kept for the user [userUuid] with [pins]. */
     suspend fun write(userUuid: String, pins: Map<String, ByteArray>)
 
-    /** Forgets the copy kept for the user [userUuid], whose account is gone. */
+    /**
+     * The keys the user [userUuid] cleared the pins of, see [MlsIdentityRepository.repin], by the
+     * user they were pinned for, empty when none are: kept aside until the same key is pinned for
+     * them again, see [MlsClient.checkPinCopy].
+     */
+    suspend fun readCleared(userUuid: String): Map<String, List<ByteArray>>
+
+    /** Replaces the keys kept aside as cleared for the user [userUuid] with [cleared]. */
+    suspend fun writeCleared(userUuid: String, cleared: Map<String, List<ByteArray>>)
+
+    /** Forgets the copy, and the keys cleared, kept for the user [userUuid], whose account is gone. */
     fun clear(userUuid: String)
 }
 
@@ -71,15 +82,49 @@ class VaultPinCopyStore(private val vault: KSafe) : PinCopyStore {
         )
     }
 
+    override suspend fun readCleared(userUuid: String): Map<String, List<ByteArray>> {
+        val stored = vault.get<String?>(clearedKeyOf(userUuid), defaultValue = null) ?: return emptyMap()
+
+        val entries = runCatching { Json.decodeFromString(JsonObject.serializer(), stored) }.getOrNull()
+            ?: return emptyMap()
+
+        return entries.mapValues { (_, encoded) ->
+            (encoded as? JsonArray).orEmpty().mapNotNull { key ->
+                (key as? JsonPrimitive)?.contentOrNull?.let { runCatching { Base64.Default.decode(it) }.getOrNull() }
+            }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    override suspend fun writeCleared(userUuid: String, cleared: Map<String, List<ByteArray>>) {
+        val json = JsonObject(
+            cleared.mapValues { (_, keys) -> JsonArray(keys.map { JsonPrimitive(Base64.Default.encode(it)) }) },
+        )
+
+        vault.put(
+            key = clearedKeyOf(userUuid),
+            value = json.toString(),
+            mode = KSafeWriteMode.Encrypted(
+                protection = KSafeEncryptedProtection.DEFAULT,
+                requireUnlockedDevice = true,
+            ),
+        )
+    }
+
     override fun clear(userUuid: String) {
         vault.deleteDirect(key = keyOf(userUuid))
+        vault.deleteDirect(key = clearedKeyOf(userUuid))
     }
 
     private fun keyOf(userUuid: String) = "$PIN_COPY_PREFIX$userUuid"
+
+    private fun clearedKeyOf(userUuid: String) = "$CLEARED_PINS_PREFIX$userUuid"
 }
 
 /** What the vault entry of each user's [VaultPinCopyStore] is named after, their UUID following. */
 private const val PIN_COPY_PREFIX = "mlsPinCopy."
+
+/** What the vault entry of the keys each user cleared the pins of is named after, see [PinCopyStore.readCleared]. */
+private const val CLEARED_PINS_PREFIX = "mlsClearedPins."
 
 /**
  * What comparing the pins a client holds with their copy came to, see [checkPinsAgainst] and
@@ -97,19 +142,26 @@ internal class PinCheck(val copy: Map<String, ByteArray>, val conflicting: Set<S
  *
  * A user the client holds another key for than the copy, or the vault another key for than [kept],
  * keeps the pin they have, and is among [PinCheck.conflicting]. A UUID not in the one form the
- * library takes is left out: refused, it would have the whole copy refused with it. Nothing is ever
- * cleared: the app clears no pin, see [MlsClient.clearIdentityPin].
+ * library takes is left out: refused, it would have the whole copy refused with it.
+ *
+ * A key [cleared] holds for a user, one the user pinned anew after a key-change alert, see
+ * [MlsIdentityRepository.repin], is cleared again where the store holds it, a store rolled back, and
+ * is no conflict where the vault still holds it, its write having failed then, see
+ * [vault.ContactBook.withPinReplaced].
  *
  * Throws [MlsException] when the client's storage fails.
  */
 internal suspend fun MlsClient.checkPinsAgainst(
     kept: Map<String, ByteArray>,
     vaultPins: Map<String, ByteArray>,
+    cleared: Map<String, List<ByteArray>> = emptyMap(),
 ): PinCheck {
     val conflicting = mutableSetOf<String>()
     val copy = kept.filterKeys { it.isCanonicalUuid() }.toMutableMap()
 
     vaultPins.filterKeys { it.isCanonicalUuid() }.forEach { (peerUuid, signatureKey) ->
+        if (cleared[peerUuid].orEmpty().any { it.contentEquals(signatureKey) }) return@forEach
+
         val copied = copy.getOrPut(peerUuid) { signatureKey }
 
         if (!copied.contentEquals(signatureKey)) conflicting += peerUuid
@@ -118,7 +170,9 @@ internal suspend fun MlsClient.checkPinsAgainst(
     val check = withContext(Dispatchers.IO) {
         checkPinCopy(
             copy = copy.map { (peerUuid, signatureKey) -> PinnedIdentity(peerUuid, signatureKey) },
-            cleared = emptyList(),
+            cleared = cleared.filterKeys { it.isCanonicalUuid() }.flatMap { (peerUuid, keys) ->
+                keys.filterNot { copy[peerUuid]?.contentEquals(it) == true }.map { PinnedIdentity(peerUuid, it) }
+            },
         )
     }
 

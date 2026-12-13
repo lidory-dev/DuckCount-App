@@ -134,4 +134,6 @@ private class Wiped : LocalDataDao {
     override suspend fun deleteMlsRecords() { tables += "MlsRecordEntity" }
     override suspend fun deleteMemberProfiles() { tables += "MemberProfileEntity" }
     override suspend fun deleteRejoinConfirmations() { tables += "RejoinConfirmationEntity" }
+    override suspend fun deleteGroupKeyAlerts() { tables += "GroupKeyAlertEntity" }
+    override suspend fun deleteChannelKeyAlerts() { tables += "ChannelKeyAlertEntity" }
 }

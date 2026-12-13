@@ -56,6 +56,12 @@ sealed interface GroupEditError : Error {
     data object AwaitingConfirmation : GroupEditError
 
     /**
+     * The group waits on a key-change alert, see [database.data.local.entity.GroupKeyAlertEntity],
+     * until the user settles it, see [GroupKeyAlerts]. Nothing was written.
+     */
+    data object KeyChanged : GroupEditError
+
+    /**
      * The server takes the group's information under a newer generation of its key than this device
      * holds, and syncing the group did not bring it: a Commit this device could not read yet, or
      * one it refused, which the user's device replaces once it can, see [GroupSync], or a group

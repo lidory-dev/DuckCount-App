@@ -1,5 +1,6 @@
 package database.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 
 /**
@@ -50,4 +51,21 @@ class GroupKeyEntity(
      * chain is walked again for anything else of its generation, see `group.GroupKeyChain.keyOf`.
      */
     val isRecovered: Boolean = false,
+
+    /**
+     * The message holding the Commit of somebody else's this device read to reach this generation,
+     * or null when it reached it otherwise, by a Commit of its own, see [isOwnCommit], a Welcome,
+     * the chain of links or the user's copy, or before version 6: what tells a Commit the server
+     * stored in place of the one this device took, which this device cannot follow, from that very
+     * Commit handed back again, see `group.GroupSync`.
+     */
+    val commitMessageUuid: String? = null,
+
+    /**
+     * Whether a Commit of the user's that the server took led to this generation, a rejoin among
+     * them: any other Commit for the epoch before it the server hands this device is one it stored
+     * in its place, see [commitMessageUuid].
+     */
+    @ColumnInfo(defaultValue = "0")
+    val isOwnCommit: Boolean = false,
 )

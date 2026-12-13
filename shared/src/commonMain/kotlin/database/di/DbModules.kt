@@ -81,6 +81,7 @@ val dbModule = module {
     single { get<AppDatabase>().contactDao }
     single { get<AppDatabase>().directChannelDao }
     single { get<AppDatabase>().identityConflictDao }
+    single { get<AppDatabase>().keyAlertDao }
     single { get<AppDatabase>().blockedUserDao }
     single { get<AppDatabase>().oneTimeExpenseKeyDao }
     single { get<AppDatabase>().pendingExpenseKeyDao }

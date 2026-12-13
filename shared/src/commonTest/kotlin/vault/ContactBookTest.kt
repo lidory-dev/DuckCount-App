@@ -299,6 +299,57 @@ class ContactBookTest {
         assertNull(rewritten)
     }
 
+    /** A key the user cleared the pin of, see `MlsIdentityRepository.repin`, gives way to the one written. */
+    @Test
+    fun `writing a contact with another pinned identity replaces one the user cleared`() {
+        val newKey = byteArrayOf(8, 8, 8)
+        val book = ContactBook.EMPTY.with(
+            userUuid = alice,
+            contact = contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = aliceSignatureKey),
+        )!!
+
+        val update = book.withChanges(
+            added = mapOf(alice to contact(profileEncryptionKey = aliceKey, mlsSignaturePublicKey = newKey)),
+            removed = emptyMap(),
+            cleared = mapOf(alice to listOf(aliceSignatureKey.copyOf())),
+        )
+
+        assertTrue(update.conflicting.isEmpty())
+        assertContentEquals(newKey, ContactBook.parse(plaintext = update.book.serialize())!!.pins[alice])
+    }
+
+    /** The pin the user cleared is replaced in place, the rest of the entry, a former contact's too, kept. */
+    @Test
+    fun `a pin replaced keeps the rest of the entry and only replaces the key cleared`() {
+        val newKey = byteArrayOf(8, 8, 8)
+        val book = ContactBook.EMPTY
+            .with(
+                userUuid = alice,
+                contact = contact(
+                    profileEncryptionKey = aliceKey,
+                    mlsSignaturePublicKey = aliceSignatureKey,
+                    verifiedSafetyNumber = aliceSafetyNumber,
+                ),
+            )!!
+            .with(userUuid = bob, contact = contact(profileEncryptionKey = bobKey, mlsSignaturePublicKey = bobKey))!!
+            .withFormerContact(userUuid = bob, fullName = "Bob Martin")
+
+        val replaced = assertNotNull(book.withPinReplaced(userUuid = alice, cleared = aliceSignatureKey, pinned = newKey))
+        val read = ContactBook.parse(plaintext = replaced.serialize())!!
+
+        assertContentEquals(newKey, read.pins[alice])
+        assertContentEquals(aliceKey, read.contacts[alice]?.profileEncryptionKey)
+        assertEquals(aliceSafetyNumber, read.contacts[alice]?.verifiedSafetyNumber)
+
+        val formerReplaced = assertNotNull(book.withPinReplaced(userUuid = bob, cleared = bobKey, pinned = newKey))
+
+        assertContentEquals(newKey, ContactBook.parse(plaintext = formerReplaced.serialize())!!.pins[bob])
+        assertEquals(mapOf(bob to "Bob Martin"), formerReplaced.formerContacts)
+
+        assertNull(book.withPinReplaced(userUuid = alice, cleared = newKey, pinned = aliceSignatureKey))
+        assertNull(ContactBook.EMPTY.withPinReplaced(userUuid = alice, cleared = aliceSignatureKey, pinned = newKey))
+    }
+
     @Test
     fun `writing a contact with the identity already pinned replaces their key`() {
         val book = ContactBook.EMPTY

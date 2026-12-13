@@ -7,6 +7,8 @@ import androidx.sqlite.execSQL
 import database.data.local.entity.ContactRequestEntity
 import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyAlertEntity
+import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.MembershipChangeKind
 import database.data.local.entity.PendingChannelUpdateEntity
 import database.data.local.entity.PendingMembershipChangeEntity
@@ -44,11 +46,20 @@ private const val VERSION_3_IDENTITY_HASH = "d7d7e8cf0eb6f698e62fee2283fed3c0"
 /** The identity of version 4, as `shared/schemas/database.AppDatabase/4.json` records it. */
 private const val VERSION_4_IDENTITY_HASH = "fb21c691c9a68e31a1cf7ec2ea4e04f7"
 
+/** The identity of version 5, as `shared/schemas/database.AppDatabase/5.json` records it. */
+private const val VERSION_5_IDENTITY_HASH = "188efd4028011193d6fd2475c596e0ac"
+
 /** What version 5 adds to tables that were there before it, as `ALTER TABLE` takes it off again. */
 private val VERSION_5_COLUMNS = listOf(
     "DirectChannelEntity DROP COLUMN leafRenewalDueAt",
     "DirectChannelEntity DROP COLUMN peerEpoch",
     "ContactRequestEntity DROP COLUMN isFromLastResort",
+)
+
+/** What version 6 adds to tables that were there before it, as `ALTER TABLE` takes it off again. */
+private val VERSION_6_COLUMNS = listOf(
+    "GroupKeyEntity DROP COLUMN commitMessageUuid",
+    "GroupKeyEntity DROP COLUMN isOwnCommit",
 )
 
 /**
@@ -79,9 +90,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 1 is version 2 without `ContactEntity.unreadProfileUpdates` and
-     * `MemberProfileEntity.profileRevision`, the two tables that changed, nor what versions 3, 4 and
-     * 5 add: so the file is made by this build, the columns taken off and the version put back. The
-     * tables versions 3 and 5 add are made only if they are not there, and can stay.
+     * `MemberProfileEntity.profileRevision`, the two tables that changed, nor what versions 3, 4, 5
+     * and 6 add: so the file is made by this build, the columns taken off and the version put back.
+     * The tables versions 3, 5 and 6 add are made only if they are not there, and can stay.
      */
     private suspend fun writeVersion1WithAliceAndCarol() {
         open().apply { contactDao.getUserUuids() }.close()
@@ -91,7 +102,7 @@ class DatabaseMigrationTest {
         connection.execSQL("ALTER TABLE ContactEntity DROP COLUMN unreadProfileUpdates")
         connection.execSQL("ALTER TABLE MemberProfileEntity DROP COLUMN profileRevision")
         dropVersion4Columns(connection)
-        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
+        (VERSION_5_COLUMNS + VERSION_6_COLUMNS).forEach { connection.execSQL("ALTER TABLE $it") }
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_1_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 1")
         connection.execSQL(
@@ -116,9 +127,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt` and `isLeafFromLastResort`, and
-     * `PendingMembershipChangeEntity.sentAt`, nor what version 5 adds: so the file is made by this
-     * build, with a group the user is in and a change of theirs pending there, the columns taken off
-     * and the version put back.
+     * `PendingMembershipChangeEntity.sentAt`, nor what versions 5 and 6 add: so the file is made by
+     * this build, with a group the user is in and a change of theirs pending there, the columns taken
+     * off and the version put back.
      */
     private suspend fun writeVersion3WithAGroup() {
         open().apply {
@@ -151,7 +162,7 @@ class DatabaseMigrationTest {
         val connection = NativeSQLiteDriver().open(path)
 
         dropVersion4Columns(connection)
-        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
+        (VERSION_5_COLUMNS + VERSION_6_COLUMNS).forEach { connection.execSQL("ALTER TABLE $it") }
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_3_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 3")
         connection.close()
@@ -159,9 +170,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 4 is version 5 without `PendingChannelUpdateEntity`,
-     * `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`:
-     * so the file is made by this build, with a channel and an opened request, the table dropped, the
-     * columns taken off and the version put back.
+     * `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`,
+     * nor what version 6 adds: so the file is made by this build, with a channel and an opened request,
+     * the table dropped, the columns taken off and the version put back.
      */
     private suspend fun writeVersion4WithAChannelAndARequest() {
         open().apply {
@@ -193,10 +204,57 @@ class DatabaseMigrationTest {
         val connection = NativeSQLiteDriver().open(path)
 
         connection.execSQL("DROP TABLE PendingChannelUpdateEntity")
-        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
+        (VERSION_5_COLUMNS + VERSION_6_COLUMNS).forEach { connection.execSQL("ALTER TABLE $it") }
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_4_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 4")
         connection.close()
+    }
+
+    /**
+     * Version 5 is version 6 without `GroupKeyAlertEntity`, `ChannelKeyAlertEntity`, and
+     * `GroupKeyEntity.commitMessageUuid` and `isOwnCommit`: so the file is made by this build, with a
+     * key of a group, the tables dropped, the columns taken off and the version put back.
+     */
+    private suspend fun writeVersion5WithAGroupKey() {
+        open().apply {
+            groupDao.upsertKeys(listOf(GroupKeyEntity(groupUuid = GROUP, generation = 2, groupKey = byteArrayOf(4, 4))))
+        }.close()
+
+        val connection = NativeSQLiteDriver().open(path)
+
+        connection.execSQL("DROP TABLE GroupKeyAlertEntity")
+        connection.execSQL("DROP TABLE ChannelKeyAlertEntity")
+        VERSION_6_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
+        connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_5_IDENTITY_HASH'")
+        connection.execSQL("PRAGMA user_version = 5")
+        connection.close()
+    }
+
+    /**
+     * A key derived before version 6 reads as taken neither from a Commit read nor from one of the
+     * user's, which a Commit handed back can then never be taken for the replacement of, see
+     * `group.GroupSync`; and the alerts start out empty.
+     */
+    @Test
+    fun `a group key written by version 5 comes through to version 6 taken from no known Commit`() = runBlocking<Unit> {
+        writeVersion5WithAGroupKey()
+
+        val database = open()
+
+        try {
+            val key = assertNotNull(database.groupDao.getKey(groupUuid = GROUP, generation = 2))
+
+            assertContentEquals(byteArrayOf(4, 4), key.groupKey)
+            assertNull(key.commitMessageUuid)
+            assertFalse(key.isOwnCommit)
+            assertTrue(database.keyAlertDao.getAlertedGroupUuids().isEmpty())
+
+            assertTrue(database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 2)))
+            assertFalse(database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = CAROL, epoch = 3)))
+            assertEquals(BOB, database.keyAlertDao.getGroupAlert(groupUuid = GROUP)?.memberUuid)
+        } finally {
+            database.close()
+        }
     }
 
     /**

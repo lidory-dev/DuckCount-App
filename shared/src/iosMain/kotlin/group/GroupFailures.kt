@@ -34,6 +34,9 @@ enum class GroupFailure {
     /** The group, rejoined after a log-in, waits for a member to confirm it before taking this. */
     AWAITING_CONFIRMATION,
 
+    /** A member's key in the group changed, and the group waits for the user to verify it. */
+    KEY_CHANGED,
+
     UNKNOWN,
 }
 
@@ -89,6 +92,9 @@ enum class GroupEditFailure {
 
     /** Rejoined after a log-in, it waits for a member to confirm it. */
     AWAITING_CONFIRMATION,
+
+    /** A member's key in it changed, and it waits for the user to verify it. */
+    KEY_CHANGED,
 
     /** Somebody edited it in the meantime: saving again writes over what they wrote. */
     OUTDATED,
@@ -221,6 +227,7 @@ internal suspend fun GroupMembershipError.toOutcome(
         is GroupMembershipError.Identity -> MemberChangeOutcome.Failed(error.toGroupFailure(isOnline = isOnline))
         is GroupMembershipError.Vault -> MemberChangeOutcome.Failed(error.toGroupFailure(isOnline = isOnline))
         GroupMembershipError.AwaitingConfirmation -> MemberChangeOutcome.Failed(GroupFailure.AWAITING_CONFIRMATION)
+        GroupMembershipError.KeyChanged -> MemberChangeOutcome.Failed(GroupFailure.KEY_CHANGED)
 
         GroupMembershipError.NoSession,
         GroupMembershipError.DeviceLocked,
@@ -250,6 +257,7 @@ internal fun MembershipChangeOutcome.toOutcome(): MemberChangeOutcome = when (th
 internal fun GroupEditError.toFailure(isOnline: Boolean): GroupEditFailure = when (this) {
     GroupEditError.ChangePending -> GroupEditFailure.CHANGE_PENDING
     GroupEditError.AwaitingConfirmation -> GroupEditFailure.AWAITING_CONFIRMATION
+    GroupEditError.KeyChanged -> GroupEditFailure.KEY_CHANGED
     GroupEditError.Outdated -> GroupEditFailure.OUTDATED
     GroupEditError.Unchanged -> GroupEditFailure.UNCHANGED
     is GroupEditError.Network -> error.toGroupFailure(isOnline = isOnline).toEditFailure()
@@ -307,6 +315,7 @@ internal fun GroupExpenseWriteError.toGroupFailure(isOnline: Boolean): GroupFail
     is GroupExpenseWriteError.RateLimited -> GroupFailure.RATE_LIMITED
     GroupExpenseWriteError.AwaitingOwner -> GroupFailure.AWAITING_OWNER
     GroupExpenseWriteError.AwaitingConfirmation -> GroupFailure.AWAITING_CONFIRMATION
+    GroupExpenseWriteError.KeyChanged -> GroupFailure.KEY_CHANGED
 
     GroupExpenseWriteError.NoSession,
     GroupExpenseWriteError.CreationPending,

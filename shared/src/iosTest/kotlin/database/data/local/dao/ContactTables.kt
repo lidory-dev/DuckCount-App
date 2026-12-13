@@ -214,6 +214,10 @@ internal class ContactTables {
         override suspend fun isBlocked(peerUuid: String): Boolean = peerUuid in blocked
 
         override suspend fun getBlocked(): List<String> = blocked.toList()
+
+        override suspend fun delete(peerUuid: String) {
+            blocked -= peerUuid
+        }
     }
 
     val blockedUserDao: BlockedUserDao = object : BlockedUserDao {
@@ -294,6 +298,8 @@ internal object NoChannels : DirectChannelDao {
     override suspend fun get(peerUuid: String): DirectChannelEntity? = null
 
     override suspend fun clear(peerUuid: String) = Unit
+
+    override suspend fun deleteKeyAlert(peerUuid: String) = Unit
 
     override suspend fun upsert(channel: DirectChannelEntity) = error("Not used here")
     override suspend fun markJoined(peerUuid: String) = error("Not used here")

@@ -11,6 +11,7 @@ import uniffi.lib_duckcount.MlsGroup
 import uniffi.lib_duckcount.WelcomeInspection
 import uniffi.lidory_crypto_core.AddMembersOutput
 import uniffi.lidory_crypto_core.GroupCreation
+import uniffi.lidory_crypto_core.GroupInfoContents
 import uniffi.lidory_crypto_core.GroupRejoin
 import uniffi.lidory_crypto_core.InviteeKeyPackage
 import uniffi.lidory_crypto_core.MemberInfo
@@ -47,6 +48,14 @@ internal sealed interface ChannelMessageReading {
     ) : ChannelMessageReading
 
     /**
+     * The peer's update of their own leaf, built in [epoch], refused for their leaf holding another
+     * key than the one this device pinned for them, [peerUuid], see
+     * [MlsException.IdentityKeyMismatch]: a key-change alert, see `channel.ChannelKeyAlerts`. Nothing
+     * was stored, and the message can be read once the pin is theirs.
+     */
+    class KeyChanged(val peerUuid: String, val epoch: Long) : ChannelMessageReading
+
+    /**
      * The message will never be read: it is malformed, it is a Commit other than the peer's update
      * of their own leaf or a Proposal, the group it belongs to is not on this device, or reading it
      * would grow that group past the most a group may store, its sender having skipped too many
@@ -79,7 +88,8 @@ internal sealed interface ChannelMessageReading {
  * saved as one of them under, see [message.DirectMessageSync].
  *
  * So is a peer's update holding another key than the one pinned for them, refused for that, see
- * [MlsException.IdentityKeyMismatch], which nothing else they send would show.
+ * [MlsException.IdentityKeyMismatch], which nothing else they send would show: a key-change alert,
+ * see [ChannelMessageReading.KeyChanged].
  */
 internal suspend fun MlsClient.readChannelMessage(
     mlsGroupId: ByteArray,
@@ -90,10 +100,14 @@ internal suspend fun MlsClient.readChannelMessage(
             group.processChannelMessage(message = message)
         }
     } catch (exception: MlsException) {
-        return if (exception.isRetryable()) {
-            ChannelMessageReading.Retry
-        } else {
-            ChannelMessageReading.Unreadable
+        return when {
+            exception.isRetryable() -> ChannelMessageReading.Retry
+
+            exception is MlsException.IdentityKeyMismatch -> commitEpochOf(message = message)
+                ?.let { ChannelMessageReading.KeyChanged(peerUuid = exception.v1, epoch = it) }
+                ?: ChannelMessageReading.Unreadable
+
+            else -> ChannelMessageReading.Unreadable
         }
     }
 
@@ -637,6 +651,40 @@ internal suspend fun MlsClient.rejoinGroupOf(
             },
         )
     }
+
+/**
+ * What the GroupInfo [groupInfo] of the group the server holds as [groupUuid] says of its members,
+ * see [MlsClient.inspectGroupInfo], its signer trusted as a rejoin trusts them, those pinned under
+ * their pin and the others under the key [vouchedMembers] holds for them, by user UUID: for the key
+ * a key-change alert is about, see [group.GroupKeyAlerts]. Nothing is stored, and the keys it holds
+ * are only its signer's word until the user verifies them.
+ *
+ * Throws [MlsException], [MlsException.UntrustedGroupInfo] for a signer not trusted so.
+ */
+internal suspend fun MlsClient.inspectGroupInfoOf(
+    groupInfo: ByteArray,
+    groupUuid: String,
+    vouchedMembers: Map<String, ByteArray>,
+): GroupInfoContents =
+    withContext(Dispatchers.IO) {
+        inspectGroupInfo(
+            groupInfo = groupInfo,
+            expectedGroupUuid = groupUuid,
+            vouchedMembers = vouchedMembers.map { (userUuid, signatureKey) ->
+                VouchedMember(userUuid = userUuid, signatureKey = signatureKey)
+            },
+        )
+    }
+
+/**
+ * The safety number of the user and [peerUuid] under [signatureKey], whatever key is pinned for them,
+ * see [MlsClient.safetyNumberForKey]: what the user compares with the one [peerUuid]'s device shows
+ * to tell the key a key-change alert is about is theirs, see [group.GroupKeyAlerts].
+ *
+ * Throws [MlsException.InvalidCredential] for a UUID not in canonical form.
+ */
+internal suspend fun MlsClient.safetyNumberForKeyOf(peerUuid: String, signatureKey: ByteArray): String =
+    withContext(Dispatchers.IO) { safetyNumberForKey(peerUserUuid = peerUuid, peerSignatureKey = signatureKey) }
 
 /**
  * Whether the group [mlsGroupId] is still stored on this device.

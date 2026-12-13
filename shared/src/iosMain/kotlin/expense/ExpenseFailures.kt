@@ -51,6 +51,9 @@ enum class ExpenseWriteFailure {
     /** The expense's group, rejoined after a log-in, waits for a member to confirm it. */
     AWAITING_CONFIRMATION,
 
+    /** A member's key in the expense's group changed, and the group waits for the user to verify it. */
+    KEY_CHANGED,
+
     /** The server took too many changes from the user. */
     RATE_LIMITED,
 
@@ -230,6 +233,8 @@ internal fun GroupExpenseWriteError.toWriteFailure(isOnline: Boolean): ExpenseWr
         GroupExpenseWriteError.AwaitingOwner -> ExpenseWriteFailure.AWAITING_OWNER
 
         GroupExpenseWriteError.AwaitingConfirmation -> ExpenseWriteFailure.AWAITING_CONFIRMATION
+
+        GroupExpenseWriteError.KeyChanged -> ExpenseWriteFailure.KEY_CHANGED
 
         is GroupExpenseWriteError.RateLimited -> ExpenseWriteFailure.RATE_LIMITED
 

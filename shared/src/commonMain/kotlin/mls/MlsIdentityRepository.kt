@@ -194,9 +194,10 @@ class MlsIdentityRepository(
 
         val userUuid = client.userUuid()
         val kept = pinCopyStore.read(userUuid = userUuid)
+        val cleared = pinCopyStore.readCleared(userUuid = userUuid)
 
         val check = try {
-            client.checkPinsAgainst(kept = kept, vaultPins = vaultPins)
+            client.checkPinsAgainst(kept = kept, vaultPins = vaultPins, cleared = cleared)
         } catch (_: MlsException) {
             return Result.Error(MlsIdentityError.Crypto)
         }
@@ -234,6 +235,64 @@ class MlsIdentityRepository(
                 // A device locked, see above.
             }
         }
+    }
+
+    /**
+     * Pins [signatureKey] for [peerUuid] in place of the key pinned for them, the user having found
+     * it theirs after a key-change alert, comparing safety numbers with them, see
+     * [group.GroupKeyAlerts], everywhere this device keeps a pin, in this order: the key cleared is
+     * kept aside and the copy takes the new one, see [PinCopyStore], then the library clears the
+     * old pin and pins the new one, see [MlsClient.clearIdentityPin], and the block a conflict over
+     * them put up is lifted, see [IdentityConflictEntity]. A process that dies between the first two
+     * has the next open finish the second, see [checkPinsAgainst]. The vault's pin is the caller's,
+     * see [database.data.repository.ContactRepository.repin].
+     *
+     * Returns the key cleared, null when none was pinned, or why the client did not open or its
+     * storage failed. Throws [IllegalStateException] when the device is locked.
+     */
+    suspend fun repin(peerUuid: String, signatureKey: ByteArray): Result<ByteArray?, MlsIdentityError> {
+        val client = when (val opening = client()) {
+            is Result.Success -> opening.data
+            is Result.Error -> return opening
+        }
+
+        return mutex.withLock {
+            try {
+                val pinned = client.pinnedSignatureKeyFor(peerUuid = peerUuid)
+                val userUuid = client.userUuid()
+
+                if (pinned == null || !pinned.contentEquals(signatureKey)) {
+                    val cleared = pinCopyStore.readCleared(userUuid = userUuid)
+                    val clearedForPeer = cleared[peerUuid].orEmpty().filterNot { it.contentEquals(signatureKey) } +
+                        listOfNotNull(pinned)
+
+                    pinCopyStore.writeCleared(userUuid = userUuid, cleared = cleared + (peerUuid to clearedForPeer))
+                    pinCopyStore.write(userUuid = userUuid, pins = pinCopyStore.read(userUuid = userUuid) + (peerUuid to signatureKey))
+
+                    withContext(Dispatchers.IO) {
+                        client.clearIdentityPin(userUuid = peerUuid)
+                        client.pinIdentity(userUuid = peerUuid, signatureKey = signatureKey)
+                    }
+                }
+
+                identityConflictDao.delete(peerUuid = peerUuid)
+                wakeList.rebuild()
+
+                Result.Success(pinned)
+            } catch (_: MlsException) {
+                Result.Error(MlsIdentityError.Crypto)
+            }
+        }
+    }
+
+    /**
+     * The keys the user cleared the pins of, by the user each was pinned for, see [repin]: what a
+     * backup to the vault may replace there, see [vault.ContactBook.with]. Empty with no session.
+     */
+    suspend fun clearedPins(): Map<String, List<ByteArray>> {
+        val userUuid = getAuthenticatedUserUuid() ?: return emptyMap()
+
+        return pinCopyStore.readCleared(userUuid = userUuid)
     }
 
     /** Copies the pins of the session ending, see [copyPins]. */

@@ -136,6 +136,7 @@ class GroupMembershipChanger internal constructor(
     private val group: suspend (groupUuid: String) -> GroupEntity?,
     private val hasPendingChange: suspend (groupUuid: String) -> Boolean,
     private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean = { false },
+    private val hasKeyAlert: suspend (groupUuid: String) -> Boolean = { false },
     private val savePending: suspend (change: PendingMembershipChangeEntity) -> Unit,
     private val outdatedChanges: suspend () -> List<PendingMembershipChangeEntity>,
     private val dropOutdated: suspend (groupUuid: String) -> Unit,
@@ -179,6 +180,7 @@ class GroupMembershipChanger internal constructor(
         group = groupDao::get,
         hasPendingChange = groupDao::hasPendingChange,
         isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
+        hasKeyAlert = groupDao::hasKeyAlert,
         savePending = groupDao::upsertMembershipChange,
         outdatedChanges = { groupDao.getMembershipChanges().filter { it.isOutdated } },
         dropOutdated = groupDao::deleteOutdatedMembershipChange,
@@ -824,7 +826,8 @@ class GroupMembershipChanger internal constructor(
      * from this device, see [GroupMembershipChanger], or why not, the change pending for it aside
      * when [isCaughtUp], see [heldOf]. Not for a change the user asks for in a group whose rejoin
      * waits on its members, see [GroupMembershipError.AwaitingConfirmation]: the Welcome of an
-     * addition hands over the keys to every member's profile.
+     * addition hands over the keys to every member's profile. Nor in one waiting on a key-change
+     * alert, see [GroupMembershipError.KeyChanged], but for the removal settling it.
      */
     private suspend fun changeable(
         groupUuid: String,
@@ -838,6 +841,8 @@ class GroupMembershipChanger internal constructor(
         if (!isCaughtUp && isAwaitingConfirmation(groupUuid)) {
             return Result.Error(GroupMembershipError.AwaitingConfirmation)
         }
+
+        if (!isCaughtUp && hasKeyAlert(groupUuid)) return Result.Error(GroupMembershipError.KeyChanged)
 
         return heldOf(groupUuid = groupUuid, isCaughtUp = isCaughtUp)
     }

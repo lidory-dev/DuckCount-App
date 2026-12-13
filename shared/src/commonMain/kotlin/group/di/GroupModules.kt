@@ -10,6 +10,7 @@ import group.GroupExpenseHistory
 import group.GroupExpenseSync
 import group.GroupExpenseWriter
 import group.GroupHistory
+import group.GroupKeyAlerts
 import group.GroupKeyChain
 import group.GroupKeyCopies
 import group.GroupKeyLinks
@@ -20,6 +21,7 @@ import group.GroupMembershipSender
 import group.GroupProfileKeyDelivery
 import group.GroupRejoiner
 import group.GroupSync
+import group.KeyChangeAnnouncements
 import group.MemberProfileRepository
 import group.RejoinFloors
 import group.VaultRejoinFloorStore
@@ -214,10 +216,29 @@ val groupModule = module {
             contactRepository = get(),
             contactDao = get(),
             identityConflictDao = get(),
+            keyAlertDao = get(),
             mlsIdentityRepository = get(),
+            rejoinFloors = get(),
             userDao = get(),
             wakeList = get(),
             resendScheduler = get(),
         )
     }
+
+    single {
+        GroupKeyAlerts(
+            keyAlertDao = get(),
+            groupDao = get(),
+            userDao = get(),
+            contactDao = get(),
+            mlsIdentityRepository = get(),
+            contactRepository = get(),
+            groupApi = get(),
+            rejoinFloors = get(),
+            groupLeaver = get(),
+            groupMembershipChanger = get(),
+        )
+    }
+
+    single { KeyChangeAnnouncements(keyAlertDao = get(), groupDao = get(), userDao = get()) }
 }

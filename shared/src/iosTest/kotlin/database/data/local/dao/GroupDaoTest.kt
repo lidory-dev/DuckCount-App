@@ -6,6 +6,7 @@ import database.data.local.entity.BeneficiaryEntity
 import database.data.local.entity.ChangeFeedEntity
 import database.data.local.entity.ExpenseEntity
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
@@ -874,6 +875,50 @@ class GroupDaoTest {
 
             assertFalse(other.isLeft)
             assertFalse(other.isDeleted)
+        }
+    }
+
+    /**
+     * A Commit the server stored in place of the one this device took for generation 1 has the group
+     * forgotten for a rejoin, the keys of the branch dropped with it and the one of generation 1 the
+     * group's again, see `group.GroupSync`.
+     */
+    @Test
+    fun `a replaced branch is forgotten with its keys and the group's key steps back`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP, groupKey = NEWER_KEY, keyGeneration = 3))
+            database.groupDao.upsertKeys(listOf(keyOf(1, OLD_KEY), keyOf(2, NEW_KEY), keyOf(3, NEWER_KEY)))
+            database.groupDao.setLeafRenewalDueAt(uuid = GROUP, leafRenewalDueAt = RENEWAL_DUE)
+            database.groupDao.setAwaitingOwner(uuid = GROUP, isAwaitingOwner = true)
+
+            database.groupDao.forgetReplacedBranch(groupUuid = GROUP, epoch = 1)
+
+            val group = assertNotNull(database.groupDao.get(uuid = GROUP))
+
+            assertNull(group.mlsGroupId)
+            assertEquals(1L, group.keyGeneration)
+            assertContentEquals(OLD_KEY, group.groupKey)
+            assertNull(group.leafRenewalDueAt)
+            assertFalse(group.isAwaitingOwner)
+            assertEquals(setOf(1L), database.groupDao.keysOf().keys)
+        }
+    }
+
+    /** A key found genuine has the group forgotten for its rejoin along with its alert, see `group.GroupKeyAlerts`. */
+    @Test
+    fun `a group forgotten for its rejoin takes its key-change alert and its changes with it`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP))
+            database.groupDao.upsertMembershipChange(changeOf(kind = MembershipChangeKind.SELF_UPDATE, commitEpoch = 1))
+            database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 1))
+
+            assertTrue(database.groupDao.hasKeyAlert(groupUuid = GROUP))
+
+            database.groupDao.forgetForRejoin(groupUuid = GROUP)
+
+            assertNull(assertNotNull(database.groupDao.get(uuid = GROUP)).mlsGroupId)
+            assertFalse(database.groupDao.hasKeyAlert(groupUuid = GROUP))
+            assertFalse(database.groupDao.hasPendingChange(groupUuid = GROUP))
         }
     }
 

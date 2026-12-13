@@ -6,9 +6,11 @@ import contact.ContactSyncPass
 import database.data.local.dao.ContactDao
 import database.data.local.dao.GroupDao
 import database.data.local.dao.IdentityConflictDao
+import database.data.local.dao.KeyAlertDao
 import database.data.local.dao.UserDao
 import database.data.local.entity.DeclinedGroupEntity
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
@@ -163,7 +165,11 @@ class GroupSyncPass(
  *    Every Commit read takes the group to an epoch whose key MLS derives then and only then, which
  *    is kept as its generation, see [GroupKeyEntity]. A group this device finds itself behind the
  *    server in, with nothing left to read, waits for its creator, whose device replaces the Commit
- *    it refused, see [standing].
+ *    it refused, see [standing]. One whose Commit holds a member under another key than the one
+ *    this device pinned for them stops there, a key-change alert, for the user to settle, see
+ *    [GroupKeyAlerts], and is read no further until they do, which fails nothing. One handed a
+ *    Commit for an epoch it left, which the server stored in place of the one it took, is rejoined,
+ *    see [forgetReplaced].
  * 4. Every group brought back after a log-out that the server lists, with somebody else in it, is
  *    rejoined, see [GroupRejoiner]: from a GroupInfo of the epoch the server is at that a member
  *    this device pinned signed, which the other members' devices publish once the user's asked for
@@ -304,6 +310,9 @@ class GroupSyncPass(
  * [MemberProfileRepository.backUp], [handOutProfileKey] is [GroupProfileKeyDelivery.handOut],
  * [renewLeaf] is [GroupMembershipChanger.renewLeafUnderGroupsLock], [setLeafRenewalDue] is
  * [GroupDao.setLeafRenewalDueAt], [settleUnreleased] is [GroupMembershipSender.settleUnreleased],
+ * [keyAlertedGroups] and [recordKeyAlert] are [KeyAlertDao.getAlertedGroupUuids] and
+ * [KeyAlertDao.recordGroupAlert], [takenCommit] and [forgetReplacedBranch] are [GroupDao.getKey] and
+ * [GroupDao.forgetReplacedBranch], [keepRejoinFloor] is [RejoinFloors.keepFor],
  * [rebuildWakeList] is [WakeList.rebuild] and [now] is the time in milliseconds since the epoch, or
  * what a test stands in for any of them, as [resendScheduler] is for the scheduler bound on this
  * platform.
@@ -389,6 +398,11 @@ class GroupSync internal constructor(
     private val settleUnreleased: suspend (keyGenerations: Map<String, Long>) -> EmptyResult<GroupSyncError> = {
         Result.Success(Unit)
     },
+    private val keyAlertedGroups: suspend () -> List<String> = { emptyList() },
+    private val recordKeyAlert: suspend (alert: GroupKeyAlertEntity) -> Boolean = { true },
+    private val takenCommit: suspend (groupUuid: String, generation: Long) -> GroupKeyEntity? = { _, _ -> null },
+    private val keepRejoinFloor: suspend (groupUuid: String, minEpoch: Long) -> Unit = { _, _ -> },
+    private val forgetReplacedBranch: suspend (groupUuid: String, epoch: Long) -> Unit = { _, _ -> },
     private val rebuildWakeList: suspend () -> Unit,
     private val now: () -> Long,
     private val resendScheduler: ResendScheduler,
@@ -408,7 +422,9 @@ class GroupSync internal constructor(
         contactRepository: ContactRepository,
         contactDao: ContactDao,
         identityConflictDao: IdentityConflictDao,
+        keyAlertDao: KeyAlertDao,
         mlsIdentityRepository: MlsIdentityRepository,
+        rejoinFloors: RejoinFloors,
         userDao: UserDao,
         wakeList: WakeList,
         resendScheduler: ResendScheduler,
@@ -479,6 +495,11 @@ class GroupSync internal constructor(
             groupDao.setLeafRenewalDueAt(uuid = groupUuid, leafRenewalDueAt = dueAt)
         },
         settleUnreleased = groupMembershipSender::settleUnreleased,
+        keyAlertedGroups = keyAlertDao::getAlertedGroupUuids,
+        recordKeyAlert = keyAlertDao::recordGroupAlert,
+        takenCommit = groupDao::getKey,
+        keepRejoinFloor = rejoinFloors::keepFor,
+        forgetReplacedBranch = groupDao::forgetReplacedBranch,
         rebuildWakeList = wakeList::rebuild,
         now = ::nowEpochMilliseconds,
         resendScheduler = resendScheduler,
@@ -770,7 +791,8 @@ class GroupSync internal constructor(
      * to [rejoin], which looks there for the Welcome of its creator adding the user back, until it
      * is rejoined, see [GroupRejoiner], which drops all of it on the server.
      *
-     * Nor is a group read while a Commit of the user's to it waits on the server, see
+     * Nor is a group read while it waits on a key-change alert, see [GroupKeyAlertEntity], nor while
+     * a Commit of the user's to it waits on the server, see
      * [GroupMembershipSender]: what its members post in the epoch the Commit takes it to, once the
      * server holds it, reads only once this device applied it too, and read before, it would be
      * refused for good, see [refusalOf]. It waits for a sync that settles the change, which the
@@ -791,10 +813,12 @@ class GroupSync internal constructor(
     ): GroupSyncError? {
         var failure: GroupSyncError? = null
 
+        val alerted = keyAlertedGroups().toSet()
+
         for (group in storedGroups().filterNot { it.isLeft }) {
             val mlsGroupId = group.mlsGroupId ?: continue
 
-            if (hasPendingChange(group.uuid)) {
+            if (hasPendingChange(group.uuid) || group.uuid in alerted) {
                 behind += group.uuid
 
                 continue
@@ -863,6 +887,13 @@ class GroupSync internal constructor(
      * device refused for the epoch it is at, which its creator's device replaces, see [standing].
      * Not cancellable, which the caller sees to: a message read is consumed, and one whose reading
      * is not acted on is lost.
+     *
+     * A Commit refused for its key, see [GroupMessageReading.KeyChanged], stops the group there as a
+     * key-change alert, recorded for the user to settle, see [GroupKeyAlertEntity]: it is left
+     * unacknowledged, nothing after it is read, and the group is noted in [behind], with no
+     * failure: no later sync can read it before the user settles it. A Commit for an epoch this
+     * device left, which the server stored in place of the one it took, see
+     * [GroupReading.replacedEpoch], has the group rejoined instead, see [forgetReplaced].
      */
     private suspend fun drain(
         group: GroupEntity,
@@ -919,10 +950,11 @@ class GroupSync internal constructor(
             groupUuid = group.uuid,
             creatorUuid = group.ownerUuid,
             memberUuids = memberUuidsOf(group.uuid),
+            epoch = current.epoch,
             messages = messages,
         )
 
-        if (reading.failure != null) behind += group.uuid
+        if (reading.failure != null || reading.keyChange != null || reading.replacedEpoch != null) behind += group.uuid
 
         var failure = reading.failure
 
@@ -970,7 +1002,9 @@ class GroupSync internal constructor(
         // is in past its key included: Commits of others an earlier pass read led there, see above.
         val derived = listOfNotNull(current.takeIf { it.epoch > group.keyGeneration })
             .map { it.entityOf(groupUuid = group.uuid, isLinkOwed = true) } +
-            reading.groupKeys.map { it.entityOf(groupUuid = group.uuid, isLinkOwed = true) }
+            reading.groupKeys.map {
+                it.entityOf(groupUuid = group.uuid, isLinkOwed = true, commitMessageUuid = reading.commitMessageUuids[it.epoch])
+            }
 
         if (derived.isNotEmpty()) takeKeys(group.uuid, derived)
 
@@ -991,7 +1025,17 @@ class GroupSync internal constructor(
             .takeIf { group.ownerUuid == selfUuid }
             .orEmpty()
 
-        if (!reading.isRemoved && reading.failure == null) {
+        reading.keyChange?.let { keyChange ->
+            recordKeyAlert(GroupKeyAlertEntity(groupUuid = group.uuid, memberUuid = keyChange.memberUuid, epoch = keyChange.epoch))
+        }
+
+        reading.replacedEpoch?.let { replacedEpoch ->
+            acknowledgeAll(groupUuid = group.uuid, messageUuids = reading.handled)?.let { failure = failure ?: it }
+
+            return failure ?: forgetReplaced(group = group, client = client, mlsGroupId = mlsGroupId, epoch = replacedEpoch)
+        }
+
+        if (!reading.isRemoved && reading.failure == null && reading.keyChange == null) {
             acknowledgeAll(groupUuid = group.uuid, messageUuids = reading.handled - heldBack)
                 ?.let { failure = failure ?: it }
 
@@ -1023,6 +1067,40 @@ class GroupSync internal constructor(
             ?.let { failure = failure ?: it }
 
         return failure
+    }
+
+    /**
+     * Deletes the MLS state [mlsGroupId] of [group], whose device took a Commit for [epoch] that the
+     * server replaced with another for the same epoch, see [GroupReading.replacedEpoch], and has the
+     * group rejoined as one brought back after a log-out, by the rest of this very pass, see
+     * [GroupRejoiner], from a GroupInfo of the epoch the server is at, no earlier than the one the
+     * replacement makes. Every Commit of the branch the server dropped is undone there with the keys
+     * of the epochs it led to, see [GroupDao.forgetReplacedBranch]: the group is under keys its
+     * creator's device lacks, and anything it sealed there no member could read. Returns what kept
+     * it from being done, the state left for the next sync, which reads the replacement again.
+     *
+     * The creator replaces a Commit their device alone refused, a member's whose key they found not
+     * to be theirs, see [GroupKeyAlerts], every other member's device having taken it: one of those
+     * then finds the creator's Commit for an epoch it left, which it can never apply, see the
+     * `group` module of `lib-duckcount`.
+     */
+    private suspend fun forgetReplaced(
+        group: GroupEntity,
+        client: MlsClient,
+        mlsGroupId: ByteArray,
+        epoch: Long,
+    ): GroupSyncError? {
+        keepRejoinFloor(group.uuid, epoch + 1)
+
+        try {
+            client.deleteGroupOf(mlsGroupId = mlsGroupId)
+        } catch (_: MlsException) {
+            return GroupSyncError.Storage
+        }
+
+        forgetReplacedBranch(group.uuid, epoch)
+
+        return null
     }
 
     /**
@@ -1142,9 +1220,12 @@ class GroupSync internal constructor(
     /**
      * Reads [messages], waiting for the user in the MLS group [mlsGroupId], the one the server holds
      * as [groupUuid], whose creator is [creatorUuid] and whose members are [memberUuids] before the
-     * first of them, one after the other in the order the server lists them, see [read]: up to a
-     * Commit removing the user, after which there is nothing left to read them with, or up to one
-     * that cannot be read yet, which stops the group there, everything after it waiting behind it.
+     * first of them, at [epoch], one after the other in the order the server lists them, see
+     * [read]: up to a Commit removing the user, after which there is nothing left to read them with,
+     * or up to one that cannot be read yet, which stops the group there, everything after it
+     * waiting behind it, a Commit refused for its key among them, see
+     * [GroupMessageReading.KeyChanged]. Or up to a Commit for an epoch the group left that is not
+     * the one this device took there, see [TakenCommit.isReplacedBy].
      */
     private suspend fun readAll(
         client: MlsClient,
@@ -1152,6 +1233,7 @@ class GroupSync internal constructor(
         groupUuid: String,
         creatorUuid: String,
         memberUuids: List<String>,
+        epoch: Long,
         messages: List<GroupMessageDto>,
     ): GroupReading {
         val handled = mutableListOf<String>()
@@ -1164,13 +1246,22 @@ class GroupSync internal constructor(
         val heardFrom = mutableSetOf<String>()
         val rejoinedBy = mutableSetOf<String>()
         var membersBefore = memberUuids.toSet()
+        val commitMessageUuids = mutableMapOf<Long, String>()
+        var epochNow = epoch
 
-        fun readingOf(isRemoved: Boolean, removerUuid: String?, failure: GroupSyncError?) = GroupReading(
+        fun readingOf(
+            isRemoved: Boolean,
+            removerUuid: String?,
+            failure: GroupSyncError?,
+            keyChange: KeyChange? = null,
+            replacedEpoch: Long? = null,
+        ) = GroupReading(
             handled = handled,
             memberUuids = membersAfter,
             memberUuidsSeen = membersSeen,
             signatureKeys = signatureKeys,
             groupKeys = groupKeys,
+            commitMessageUuids = commitMessageUuids,
             profileKeys = profileKeys,
             refused = refused,
             heardFrom = heardFrom,
@@ -1178,6 +1269,8 @@ class GroupSync internal constructor(
             isRemoved = isRemoved,
             removerUuid = removerUuid,
             failure = failure,
+            keyChange = keyChange,
+            replacedEpoch = replacedEpoch,
         )
 
         for (message in messages) {
@@ -1209,14 +1302,37 @@ class GroupSync internal constructor(
                     membersSeen += memberUuidsAfter
                     reading.members.forEach { signatureKeys[it.userUuid] = it.signatureKey }
                     groupKeys += reading.groupKey
+                    epochNow = reading.groupKey.epoch
+                    commitMessageUuids[epochNow] = message.uuid
                 }
 
                 is GroupMessageReading.HandedProfileKeys -> profileKeys += reading.handover
 
-                is GroupMessageReading.RefusedCommit -> refused += RefusedCommit(
-                    messageUuid = message.uuid,
-                    senderUuid = message.senderUserUuid,
-                    epoch = reading.epoch,
+                is GroupMessageReading.RefusedCommit -> {
+                    val takenThere = if (reading.epoch < epochNow) {
+                        commitMessageUuids[reading.epoch + 1]?.let { TakenCommit(messageUuid = it, isOwn = false) }
+                            ?: takenCommit(groupUuid, reading.epoch + 1)
+                                ?.let { TakenCommit(messageUuid = it.commitMessageUuid, isOwn = it.isOwnCommit) }
+                    } else {
+                        null
+                    }
+
+                    if (takenThere?.isReplacedBy(messageUuid = message.uuid) == true) {
+                        return readingOf(isRemoved = false, removerUuid = null, failure = null, replacedEpoch = reading.epoch)
+                    }
+
+                    refused += RefusedCommit(
+                        messageUuid = message.uuid,
+                        senderUuid = message.senderUserUuid,
+                        epoch = reading.epoch,
+                    )
+                }
+
+                is GroupMessageReading.KeyChanged -> return readingOf(
+                    isRemoved = false,
+                    removerUuid = null,
+                    failure = null,
+                    keyChange = KeyChange(memberUuid = reading.memberUuid, epoch = reading.epoch),
                 )
 
                 GroupMessageReading.Ignored -> Unit
@@ -1342,9 +1458,11 @@ class GroupSync internal constructor(
         // A Commit of the creator's seating somebody this device pinned to another identity, or a
         // member's own Commit, an update say, from a leaf holding another key than the one pinned
         // for them: taken in, it would have the user trust whoever the server served for them, and
-        // every later Commit builds on it.
-        exception is MlsException.IdentityKeyMismatch ->
-            GroupMessageReading.Waiting(failure = GroupSyncError.IdentityChanged)
+        // every later Commit builds on it. A key-change alert, for the user to settle, see
+        // GroupKeyAlerts.
+        exception is MlsException.IdentityKeyMismatch -> commitEpochOf(message = message)
+            ?.let { GroupMessageReading.KeyChanged(memberUuid = exception.v1, epoch = it) }
+            ?: GroupMessageReading.Waiting(failure = GroupSyncError.IdentityChanged)
 
         // A Commit the policy refuses, see MlsException.UnauthorizedChange, or a message that is
         // not one, or not to this group, or for an epoch long gone, which never reads. Or one too
@@ -2377,6 +2495,7 @@ class GroupSync internal constructor(
                     groupUuid = group.uuid,
                     creatorUuid = creatorUuid,
                     memberUuids = inspection.memberUuids + selfUuid,
+                    epoch = welcomeKey?.epoch ?: Long.MIN_VALUE,
                     messages = after,
                 )
 
@@ -2468,7 +2587,14 @@ class GroupSync internal constructor(
 
         var failure = kept.caughtUp.failure
 
-        if (failure != null) behind += group.uuid
+        if (failure != null || kept.caughtUp.replacedEpoch != null) behind += group.uuid
+
+        // Read no further, as for any group held, see [drain].
+        kept.caughtUp.keyChange?.let { keyChange ->
+            behind += group.uuid
+
+            recordKeyAlert(GroupKeyAlertEntity(groupUuid = group.uuid, memberUuid = keyChange.memberUuid, epoch = keyChange.epoch))
+        }
 
         // Not from a group the user was removed from again, as [drain] does not. The Welcome's
         // first, as handed over first, at the time the server stored it, which it lists the
@@ -2984,6 +3110,14 @@ private sealed interface GroupMessageReading {
 
     /** Not read yet, and to be read by a later sync, everything after it waiting behind it: [failure] says why. */
     class Waiting(val failure: GroupSyncError) : GroupMessageReading
+
+    /**
+     * A Commit built in [epoch], as its header says, refused for holding [memberUuid] under another
+     * key than the one this device pinned for them, see [MlsException.IdentityKeyMismatch]: a
+     * key-change alert, see [GroupKeyAlertEntity]. Nothing after it is read, and it is left
+     * unacknowledged.
+     */
+    class KeyChanged(val memberUuid: String, val epoch: Long) : GroupMessageReading
 }
 
 /** Keys to the profiles of the members of a group, handed over in it, see [GroupSync.takeProfileKeys]. */
@@ -3038,6 +3172,9 @@ private class GroupReading(
     /** The key of every epoch a Commit read took the group to, in the order read. */
     val groupKeys: List<EpochKey>,
 
+    /** The message whose Commit took the group to each epoch of [groupKeys], by epoch, see [GroupKeyEntity.commitMessageUuid]. */
+    val commitMessageUuids: Map<Long, String>,
+
     /** Every key to a member's profile handed over, in the order handed over, see [ProfileKeyHandover]. */
     val profileKeys: List<ProfileKeyHandover>,
 
@@ -3061,7 +3198,36 @@ private class GroupReading(
 
     /** What kept the messages after the last one read from being read, see [GroupMessageReading.Waiting]. */
     val failure: GroupSyncError?,
+
+    /** The key-change alert the last message read raised, see [GroupMessageReading.KeyChanged]. */
+    val keyChange: KeyChange?,
+
+    /**
+     * The epoch of the last message read, a Commit the server stored in place of the one this
+     * device took for that epoch, see [GroupSync.readAll], which it cannot apply, having left it.
+     */
+    val replacedEpoch: Long?,
 )
+
+/** A key-change alert raised by a Commit built in [epoch], naming [memberUuid], see [GroupMessageReading.KeyChanged]. */
+private class KeyChange(val memberUuid: String, val epoch: Long)
+
+/**
+ * The Commit this device took for an epoch, which led it to the next, see [GroupKeyEntity]: of
+ * somebody else's, read from the message [messageUuid], or the user's own, [isOwn]; neither known for
+ * a key it got otherwise.
+ */
+private class TakenCommit(val messageUuid: String?, val isOwn: Boolean) {
+
+    /**
+     * Whether the Commit for the same epoch held in the message [messageUuid] is one the server
+     * stored in its place, see [GroupSync.forgetReplaced]: the server stores a single Commit for an
+     * epoch, but for the creator's replacement of one only their device refused, which reverts it
+     * and every one after it. The Commit this device took, handed back again, its acknowledgement
+     * lost, is no replacement, and neither is anything for an epoch it reached otherwise.
+     */
+    fun isReplacedBy(messageUuid: String): Boolean = isOwn || (this.messageUuid != null && this.messageUuid != messageUuid)
+}
 
 /**
  * A Commit refused for good, see [GroupMessageReading.RefusedCommit]: the message [messageUuid]
@@ -3226,8 +3392,14 @@ private fun GroupKeyGeneration.entityOf(groupUuid: String, isRecovered: Boolean)
  * The key of this epoch of the group [groupUuid], as it is kept, see [GroupKeyEntity], owing a look
  * at its links when [isLinkOwed], see [GroupKeyEntity.isLinkOwed].
  */
-private fun EpochKey.entityOf(groupUuid: String, isLinkOwed: Boolean) =
-    GroupKeyEntity(groupUuid = groupUuid, generation = epoch, groupKey = key, isLinkOwed = isLinkOwed)
+private fun EpochKey.entityOf(groupUuid: String, isLinkOwed: Boolean, commitMessageUuid: String? = null) =
+    GroupKeyEntity(
+        groupUuid = groupUuid,
+        generation = epoch,
+        groupKey = key,
+        isLinkOwed = isLinkOwed,
+        commitMessageUuid = commitMessageUuid,
+    )
 
 /** These signature keys of the members of the group [groupUuid], by user UUID, as they are kept. */
 private fun Map<String, ByteArray>.entitiesOf(groupUuid: String) =

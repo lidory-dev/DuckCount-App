@@ -1,6 +1,7 @@
 package group
 
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
@@ -179,6 +180,9 @@ class GroupSyncMembershipTest {
     /** The groups the rejoin finds nothing to rejoin from, as it would without a GroupInfo, see [GroupRejoinPass]. */
     private var unanswered = emptySet<String>()
 
+    /** The key-change alerts the sync recorded, see [GroupKeyAlertEntity]. */
+    private val keyAlerts = mutableListOf<GroupKeyAlertEntity>()
+
     private val groupSync = GroupSync(
         userUuid = { BOB },
         resendPending = {
@@ -305,6 +309,7 @@ class GroupSyncMembershipTest {
             onHandOut()
             Result.Success(Unit)
         },
+        recordKeyAlert = { alert -> keyAlerts.add(alert) },
         rebuildWakeList = {
             steps += "wake list"
             wakeListRebuilds += members.toMap()
@@ -1012,10 +1017,11 @@ class GroupSyncMembershipTest {
 
     /**
      * Somebody holding Dave's UUID under a key of their own is who the server served Alice as him,
-     * against the one Bob pinned for Dave: taken in, the Commit would have Bob trust them.
+     * against the one Bob pinned for Dave: taken in, the Commit would have Bob trust them. Left
+     * waiting as a key-change alert naming Dave, which fails no pass, see [GroupKeyAlerts].
      */
     @Test
-    fun `a Commit seating a member pinned to another identity is left waiting and reported`() =
+    fun `a Commit seating a member pinned to another identity is left waiting as a key-change alert`() =
         runBlocking<Unit> {
             joined()
 
@@ -1027,7 +1033,9 @@ class GroupSyncMembershipTest {
             val epoch = bobRoster().epoch
             val pass = groupSync.sync(contactsTakenIn = true)
 
-            assertEquals(GroupSyncError.IdentityChanged, pass.failure)
+            assertNull(pass.failure)
+            assertEquals(listOf(DAVE), keyAlerts.map { it.memberUuid })
+            assertEquals(epoch, keyAlerts.single().epoch)
             assertNull(acknowledged[GROUP])
             assertEquals(epoch, bobRoster().epoch)
             assertEquals(rowsOf(ALICE, BOB, CAROL), members.getValue(GROUP).toSet())

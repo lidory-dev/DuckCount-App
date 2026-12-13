@@ -74,6 +74,7 @@ class GroupManagement(
     private val groupMembershipChanger: GroupMembershipChanger,
     private val groupLeaver: GroupLeaver,
     private val groupDeleter: GroupDeleter,
+    private val groupKeyAlerts: GroupKeyAlerts,
     private val foregroundSync: ForegroundSync,
     private val networkConnectivity: NetworkConnectivity,
 ) {
@@ -181,6 +182,39 @@ class GroupManagement(
                 null
             }
         }.flowOn(Dispatchers.Default)
+
+    /** The key-change alert of the group [groupUuid], or null while it has none, see [GroupKeyAlerts]. */
+    fun keyAlert(groupUuid: String): Flow<GroupKeyAlert?> =
+        flow { emitAll(groupKeyAlerts.observe(groupUuid = groupUuid)) }
+            .catch { failure ->
+                if (failure !is IllegalStateException) throw failure
+                warn("keyAlert: could not read the alert: $failure")
+            }
+
+    /** What there is to verify of the key the alert of the group [groupUuid] is about, see [GroupKeyAlerts.keyToVerify]. */
+    suspend fun keyCheck(groupUuid: String): KeyCheck =
+        guarded("keyCheck", KeyCheck.Failed(KeyChangeFailure.UNKNOWN)) {
+            groupKeyAlerts.keyToVerify(groupUuid = groupUuid).toKeyCheck(isOnline = networkConnectivity.isOnline())
+        }
+
+    /**
+     * Settles the alert of the group [groupUuid] as the user compared [safetyNumber] with the member,
+     * see [GroupKeyAlerts.confirm], then syncs, which rejoins the group: null once settled.
+     */
+    suspend fun confirmKey(groupUuid: String, safetyNumber: String): KeyChangeFailure? =
+        guarded("confirmKey", KeyChangeFailure.UNKNOWN) {
+            groupKeyAlerts.confirm(groupUuid = groupUuid, safetyNumber = safetyNumber)
+                .toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
+        }.also { if (it == null) foregroundSync.sync() }
+
+    /**
+     * Settles the alert of the group [groupUuid] as the user found the key not genuine, see
+     * [GroupKeyAlerts.reject]: they leave the group, or, its creator, remove the member. Null once settled.
+     */
+    suspend fun rejectKey(groupUuid: String): KeyChangeFailure? =
+        guarded("rejectKey", KeyChangeFailure.UNKNOWN) {
+            groupKeyAlerts.reject(groupUuid = groupUuid).toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
+        }.also { if (it == null) foregroundSync.sync() }
 
     /**
      * Brings the contacts, the groups and their expenses up to date with the server, see

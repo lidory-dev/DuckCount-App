@@ -142,4 +142,19 @@ interface DirectChannelDao {
 
         if (dueAt != null) setLeafRenewalDueAt(peerUuid = update.peerUuid, mlsGroupId = update.mlsGroupId, dueAt = dueAt)
     }
+
+    /**
+     * Drops the groups of the channel to [peerUuid], see [clear], with the update of the user's
+     * waiting on the server there, which nothing could settle any more, and its key-change alert,
+     * settled by the user, see `channel.ChannelKeyAlerts`, in one transaction.
+     */
+    @Transaction
+    suspend fun forgetSettled(peerUuid: String) {
+        clear(peerUuid = peerUuid)
+        deletePendingUpdate(peerUuid = peerUuid)
+        deleteKeyAlert(peerUuid = peerUuid)
+    }
+
+    @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    suspend fun deleteKeyAlert(peerUuid: String)
 }

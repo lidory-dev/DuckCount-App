@@ -11,7 +11,15 @@ import database.data.repository.UserRepository
 import database.domain.BlockedUser
 import database.domain.ContactRequest
 import database.domain.User
+import channel.ChannelKeyAlerts
+import group.KeyChangeFailure
+import group.KeyCheck
+import group.toKeyChangeFailure
+import group.toKeyCheck
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import sync.ForegroundSync
 import util.Result
@@ -36,6 +44,7 @@ class ContactManagement(
     private val contactSync: ContactSync,
     private val foregroundSync: ForegroundSync,
     private val safetyNumbers: SafetyNumbers,
+    private val channelKeyAlerts: ChannelKeyAlerts,
     private val networkConnectivity: NetworkConnectivity,
 ) {
 
@@ -68,6 +77,35 @@ class ContactManagement(
     /** Where the user stands with checking the contact [userUuid], see [SafetyNumbers.observe]. */
     fun verification(userUuid: String): Flow<ContactVerificationStatus> =
         safetyNumbers.observe(userUuid = userUuid).map { it.toStatus(isOnline = networkConnectivity.isOnline()) }
+
+    /** Whether the conversation with [userUuid] has a key-change alert, see [ChannelKeyAlerts]. */
+    fun hasKeyAlert(userUuid: String): Flow<Boolean> =
+        flow { emitAll(channelKeyAlerts.observe(peerUuid = userUuid)) }
+            .map { it != null }
+            .catch { failure ->
+                if (failure !is IllegalStateException) throw failure
+                warn("hasKeyAlert: could not read the alert: $failure")
+            }
+
+    /** What there is to verify of the key the alert of the conversation with [userUuid] is about, see [ChannelKeyAlerts.keyToVerify]. */
+    suspend fun keyCheck(userUuid: String): KeyCheck =
+        channelKeyAlerts.keyToVerify(peerUuid = userUuid).toKeyCheck(isOnline = networkConnectivity.isOnline())
+
+    /**
+     * Settles the alert of the conversation with [userUuid] as the user compared [safetyNumber] with
+     * them, see [ChannelKeyAlerts.confirm], then syncs, which reads what they sent since: null once settled.
+     */
+    suspend fun confirmKey(userUuid: String, safetyNumber: String): KeyChangeFailure? =
+        channelKeyAlerts.confirm(peerUuid = userUuid, safetyNumber = safetyNumber)
+            .toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
+            .also { if (it == null) foregroundSync.sync() }
+
+    /**
+     * Settles the alert of the conversation with [userUuid] as the user found the key not genuine,
+     * see [ChannelKeyAlerts.reject]: the conversation goes, and they are blocked. Null once settled.
+     */
+    suspend fun rejectKey(userUuid: String): KeyChangeFailure? =
+        channelKeyAlerts.reject(peerUuid = userUuid).toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
 
     /**
      * Brings the contacts and the contact requests up to date, with everything else the device

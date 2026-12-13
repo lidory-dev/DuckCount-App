@@ -17,6 +17,7 @@ import database.data.local.dao.ExpenseDao
 import database.data.local.dao.GroupDao
 import database.data.local.dao.GroupMemberDao
 import database.data.local.dao.IdentityConflictDao
+import database.data.local.dao.KeyAlertDao
 import database.data.local.dao.ListedGroupExpenseDao
 import database.data.local.dao.ListedOneTimeExpenseDao
 import database.data.local.dao.LocalDataDao
@@ -29,6 +30,7 @@ import database.data.local.dao.PendingProfileKeyDao
 import database.data.local.dao.UserDao
 import database.data.local.entity.BeneficiaryEntity
 import database.data.local.entity.BlockedUserEntity
+import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.ChangeFeedEntity
 import database.data.local.entity.ContactEntity
 import database.data.local.entity.ContactRequestEntity
@@ -39,6 +41,7 @@ import database.data.local.entity.ExpenseEntity
 import database.data.local.entity.ExpenseRevisionEntity
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupExpenseDeletionEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
@@ -106,18 +109,23 @@ import org.koin.mp.KoinPlatform.getKoin
         MlsRecordEntity::class,
         MemberProfileEntity::class,
         RejoinConfirmationEntity::class,
+        GroupKeyAlertEntity::class,
+        ChannelKeyAlertEntity::class,
     ],
     // What each version adds, the one before it being what a released build may still hold, see
     // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
     // 3, `RejoinConfirmationEntity`; 4, `GroupEntity.leafRenewalDueAt` and `isLeafFromLastResort`,
     // and `PendingMembershipChangeEntity.sentAt`; 5, `PendingChannelUpdateEntity`,
-    // `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`.
-    version = 5,
+    // `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`;
+    // 6, `GroupKeyAlertEntity`, `ChannelKeyAlertEntity`, and `GroupKeyEntity.commitMessageUuid` and
+    // `isOwnCommit`.
+    version = 6,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 5, to = 6),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -133,6 +141,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract val contactDao: ContactDao
     abstract val directChannelDao: DirectChannelDao
     abstract val identityConflictDao: IdentityConflictDao
+    abstract val keyAlertDao: KeyAlertDao
     abstract val blockedUserDao: BlockedUserDao
     abstract val oneTimeExpenseKeyDao: OneTimeExpenseKeyDao
     abstract val pendingExpenseKeyDao: PendingExpenseKeyDao

@@ -5,13 +5,16 @@ import authenticationUtils.SessionExpiry
 import androidx.sqlite.driver.NativeSQLiteDriver
 import database.AppDatabase
 import database.data.local.entity.DirectChannelEntity
+import database.data.local.entity.IdentityConflictEntity
 import database.data.remote.ChannelCommitAnswer
 import database.data.remote.DirectMessageDto
 import database.data.remote.ListDirectMessagesResponse
 import database.data.remote.MessageLimitScope
 import database.data.remote.SendDirectMessageBody
+import group.KeyToVerify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import message.DirectMessageEnvelope
 import message.DirectMessageHandler
@@ -61,6 +64,7 @@ private const val ALICE = "11111111-1111-1111-1111-111111111111"
 private const val BOB = "22222222-2222-2222-2222-222222222222"
 private const val CAROL = "33333333-3333-3333-3333-333333333333"
 private const val DAVE = "44444444-4444-4444-4444-444444444444"
+private const val MALLORY = "77777777-7777-7777-7777-777777777777"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
@@ -73,12 +77,14 @@ private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
  * each other, as a channel between contacts is. Every MLS client is the library itself, each
  * device's database an in-memory one, recorded and read in by [DirectChannelRepository], and the
  * server stood in for by [Server], which keeps one Commit for each channel and epoch as the API
- * does.
+ * does. Where a test pins Mallory's key for Bob on Alice's device, his updates there raise a
+ * key-change alert, which [ChannelKeyAlerts] settles.
  */
 class ChannelLeafRenewalTest {
 
     private val alice = MlsClient(userUuid = ALICE, secret = ByteArray(32) { 1 }, store = InMemoryMlsStore())
     private val bob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 2 }, store = InMemoryMlsStore())
+    private val mallory = MlsClient(userUuid = MALLORY, secret = ByteArray(32) { 7 }, store = InMemoryMlsStore())
 
     private val creation = runBlocking { alice.createGroupWith(invitee = bob.inviteeKeyPackage()) }
 
@@ -933,6 +939,90 @@ class ChannelLeafRenewalTest {
         assertEquals(exported.epoch, bob.rosterOf(mlsGroupId = bobGroup).epoch)
     }
 
+    /**
+     * Alice pinned Mallory's key for Bob: his update in their channel is refused, a key-change alert
+     * naming him, which fails no pass, and nothing he sends is read or acknowledged until she settles
+     * it. His key is in the channel's tree, and shows the safety number his device does.
+     */
+    @Test
+    fun `a peer's update refused for a pin is a key-change alert holding their messages`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        val update = server.commits().single()
+
+        bobDevice.send(text = "after Bob's update")
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        val alert = assertNotNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+
+        assertContentEquals(channel, alert.mlsGroupId)
+        assertEquals(firstEpoch, alert.epoch)
+        assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertTrue(update.uuid !in aliceDevice.acknowledged)
+        assertEquals(2, server.waitingFor(ALICE).size)
+        assertTrue(aliceDevice.offered.isEmpty())
+
+        // Neither read nor renewed there, again.
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(2, server.waitingFor(ALICE).size)
+        assertEquals(1, server.commits().size)
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        assertEquals(BOB, found.memberUuid)
+        assertEquals(bob.safetyNumberForKey(peerUserUuid = ALICE, peerSignatureKey = alice.signaturePublicKey()), found.safetyNumber)
+    }
+
+    /**
+     * Alice found Bob's key genuine: it is pinned anew, and the channel deleted, for the next send to
+     * build a new one, what Bob sent in the old one acknowledged as unreadable.
+     */
+    @Test
+    fun `a peer's key found genuine is pinned anew and the channel deleted`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber))
+
+        assertContentEquals(bob.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+        assertNull(aliceDevice.channel().mlsGroupId)
+        assertFalse(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertTrue(server.waitingFor(ALICE).isEmpty())
+    }
+
+    /** Alice found Bob's key not genuine: the pin stays, the channel goes, and Bob is blocked. */
+    @Test
+    fun `a peer's key found not genuine has the channel deleted and the peer blocked`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.reject(peerUuid = BOB))
+
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+        assertNull(aliceDevice.channel().mlsGroupId)
+        assertTrue(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
+    }
+
     /** Asserts that the user's leaf in [channel] was renewed at [renewedAt]: due a period on, give or take. */
     private fun assertRenewedAt(channel: DirectChannelEntity, renewedAt: Long) {
         val dueAt = assertNotNull(channel.leafRenewalDueAt)
@@ -1164,9 +1254,32 @@ class ChannelLeafRenewalTest {
             handlers = listOf(handler),
             resendUpdates = renewal::resendPending,
             renewLeaves = renewal::renewDue,
+            alertedPeers = database.keyAlertDao::getAlertedPeerUuids,
+            recordKeyAlert = database.keyAlertDao::recordChannelAlert,
+        )
+
+        val keyAlerts = ChannelKeyAlerts(
+            alert = database.keyAlertDao::getChannelAlert,
+            alertAsFlow = database.keyAlertDao::getChannelAlertAsFlow,
+            displayName = { flowOf(null) },
+            verifiedSafetyNumber = { null },
+            client = { Result.Success(client) },
+            repin = { userUuid, signatureKey ->
+                val cleared = client.pinnedSignatureKey(userUuid = userUuid)
+
+                client.pinInstead(userUuid = userUuid, signatureKey = signatureKey)
+
+                Result.Success(cleared)
+            },
+            repinInVault = { _, _, _ -> Result.Success(Unit) },
+            forget = channels::forget,
+            block = { database.identityConflictDao.insert(IdentityConflictEntity(peerUuid = it)) },
         )
 
         suspend fun sync() = directMessageSync.sync()
+
+        suspend fun keyToVerify(): KeyToVerify =
+            assertIs<Result.Success<KeyToVerify>>(keyAlerts.keyToVerify(peerUuid = peerUuid)).data
 
         /** Records the channel to [peerUuid] in the shared group, due at [dueAt]. */
         suspend fun holdChannel(dueAt: Long?, pendingWelcome: ByteArray? = null) {
@@ -1210,6 +1323,12 @@ class ChannelLeafRenewalTest {
             return server.deliver(userUuid, peerUuid, channel, message)
         }
     }
+}
+
+/** Has this client pin [signatureKey] for [userUuid] in place of whatever it pinned for them. */
+private fun MlsClient.pinInstead(userUuid: String, signatureKey: ByteArray) {
+    clearIdentityPin(userUuid = userUuid)
+    pinIdentity(userUuid = userUuid, signatureKey = signatureKey)
 }
 
 /** Whether [message] is a Commit the server keeps one of for each channel and epoch: a member's, never a resync. */

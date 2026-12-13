@@ -9,6 +9,8 @@ import contact.ContactSyncError
 import database.data.local.dao.GroupDao
 import database.data.local.dao.BlockedUserDao
 import database.data.local.dao.IdentityConflictDao
+import database.data.local.dao.KeyAlertDao
+import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.remote.AcknowledgeDirectMessagesBody
 import database.data.remote.DirectMessageApi
 import database.data.remote.DirectMessageDto
@@ -66,6 +68,11 @@ import util.Result
  * to saving it: the library holds the group from the join, and the database names it only once
  * it is saved.
  *
+ * A peer's update refused for their leaf holding another key than the one this device pinned for
+ * them is a key-change alert, see [database.data.local.entity.ChannelKeyAlertEntity]: it and
+ * everything after it from them stay on the server, unread, and the channel is not renewed, until
+ * the user settles it, see [channel.ChannelKeyAlerts].
+ *
  * A channel changes epochs, each member renewing their own leaf in it, see [ChannelLeafRenewal]:
  * a peer's update is read as the rest is, and the user's own are made here too, once what their
  * peers sent is read, so as never to build one in an epoch a peer left. An update of the user's the
@@ -82,8 +89,9 @@ import util.Result
  * [ContactRequestRepository.completeAcceptanceIn], [isKnownPeer], [adopt], [noteReadIn] and
  * [claimReply] are those of [DirectChannelRepository], [replyIn] is
  * [DirectMessageSender.replyIn], and [resendUpdates] and [renewLeaves] are
- * [ChannelLeafRenewal.resendPending] and [ChannelLeafRenewal.renewDue], or what a test stands in
- * for any of them.
+ * [ChannelLeafRenewal.resendPending] and [ChannelLeafRenewal.renewDue], [alertedPeers] and
+ * [recordKeyAlert] are [KeyAlertDao.getAlertedPeerUuids] and [KeyAlertDao.recordChannelAlert], or
+ * what a test stands in for any of them.
  */
 class DirectMessageSync internal constructor(
     private val restoreContacts: suspend () -> EmptyResult<ContactSyncError>,
@@ -113,6 +121,8 @@ class DirectMessageSync internal constructor(
         skipped: Set<String>,
         retrying: Set<String>?,
     ) -> ChannelUpdatePass = { _, _ -> ChannelUpdatePass() },
+    private val alertedPeers: suspend () -> List<String> = { emptyList() },
+    private val recordKeyAlert: suspend (alert: ChannelKeyAlertEntity) -> Boolean = { true },
 ) {
     internal constructor(
         directMessageApi: DirectMessageApi,
@@ -124,6 +134,7 @@ class DirectMessageSync internal constructor(
         identityConflictDao: IdentityConflictDao,
         blockedUserDao: BlockedUserDao,
         groupDao: GroupDao,
+        keyAlertDao: KeyAlertDao,
         handlers: List<DirectMessageHandler>,
         channelLeafRenewal: ChannelLeafRenewal,
     ) : this(
@@ -148,6 +159,8 @@ class DirectMessageSync internal constructor(
         handlers = handlers,
         resendUpdates = channelLeafRenewal::resendPending,
         renewLeaves = channelLeafRenewal::renewDue,
+        alertedPeers = keyAlertDao::getAlertedPeerUuids,
+        recordKeyAlert = keyAlertDao::recordChannelAlert,
     )
 
     /**
@@ -177,21 +190,24 @@ class DirectMessageSync internal constructor(
 
         if (restored is Result.Error) return Result.Error(DirectMessageSyncError.Contacts(restored.error))
 
+        // Nothing from a peer whose channel waits on a key-change alert is read, nor renewed there.
+        val alerted = alertedPeers().toSet()
+
         val resent = resendUpdates()
 
-        val taken = takeIn(held = resent.held)
+        val taken = takeIn(held = resent.held + alerted)
         var failure = resent.failure ?: taken.failure
 
         // Nothing is renewed in a channel whose peer's messages could not all be read: the update
         // would be built in an epoch they may have left.
         if (!taken.isRead) return Result.Error(checkNotNull(failure))
 
-        val renewed = renewLeaves(resent.held + taken.deferred, null)
+        val renewed = renewLeaves(resent.held + taken.deferred + alerted, null)
 
         failure = failure ?: renewed.failure
 
         if (renewed.outdated.isNotEmpty()) {
-            val held = resent.held + renewed.held + taken.deferred
+            val held = resent.held + renewed.held + taken.deferred + alerted
             val retaken = takeIn(held = held)
 
             failure = failure ?: retaken.failure
@@ -249,6 +265,8 @@ class DirectMessageSync internal constructor(
 
                 when (delivery) {
                     Delivery.Settled -> settled += message.uuid
+
+                    Delivery.Held -> deferredSenders += message.senderUserUuid
 
                     is Delivery.Retry -> {
                         deferredSenders += message.senderUserUuid
@@ -375,6 +393,18 @@ class DirectMessageSync internal constructor(
 
             ChannelMessageReading.Unreadable -> Delivery.Settled
 
+            // Left on the server, and everything after it from them, until the user settles it: the
+            // update reads once the pin is theirs, and is dropped with the channel otherwise.
+            is ChannelMessageReading.KeyChanged -> {
+                if (reading.peerUuid != message.senderUserUuid) return Delivery.Settled
+
+                recordKeyAlert(
+                    ChannelKeyAlertEntity(peerUuid = reading.peerUuid, mlsGroupId = mlsGroupId, epoch = reading.epoch),
+                )
+
+                Delivery.Held
+            }
+
             // Taken as it was read: the channel holds the same two members, and the update is all
             // it carries. It shows the peer in the group as anything they send there does, unless
             // the server named somebody else, or the peer is nobody this device chose to trust.
@@ -494,6 +524,12 @@ private class TakeIn(val deferred: Set<String>, val failure: DirectMessageSyncEr
 private sealed interface Delivery {
     /** Acted on, or never going to be. Either way it is acknowledged. */
     data object Settled : Delivery
+
+    /**
+     * Left on the server, unread, with everything after it from the same sender, for a key-change
+     * alert the user settles, see [ChannelMessageReading.KeyChanged]: nothing failed.
+     */
+    data object Held : Delivery
 
     /**
      * Not read, for [error]: the device's own storage failed before it could be, or the

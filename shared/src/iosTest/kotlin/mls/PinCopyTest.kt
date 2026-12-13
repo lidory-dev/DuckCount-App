@@ -114,6 +114,37 @@ class PinCopyTest {
         assertContentEquals(alice, check.copy[ALICE])
     }
 
+    /**
+     * The user found a new key theirs after a key-change alert, see [MlsIdentityRepository.repin]: a
+     * store rolled back to the key cleared has it cleared again and the copy's pinned instead, and the
+     * vault still holding the key cleared, its write having failed, is no conflict.
+     */
+    @Test
+    fun `a key cleared comes back neither in the store nor as a conflict from the vault`() = runBlocking<Unit> {
+        user.pinIdentity(userUuid = ALICE, signatureKey = alice)
+
+        val check = user.checkPinsAgainst(
+            kept = mapOf(ALICE to carol),
+            vaultPins = mapOf(ALICE to alice),
+            cleared = mapOf(ALICE to listOf(alice)),
+        )
+
+        assertTrue(check.conflicting.isEmpty())
+        assertContentEquals(carol, user.pinnedSignatureKey(userUuid = ALICE))
+        assertContentEquals(carol, check.copy[ALICE])
+    }
+
+    /** A key cleared and pinned again since is no longer kept aside: the copy's key is checked as any. */
+    @Test
+    fun `a key cleared that the copy holds again is not cleared`() = runBlocking<Unit> {
+        user.pinIdentity(userUuid = ALICE, signatureKey = alice)
+
+        val check = user.checkPinsAgainst(kept = mapOf(ALICE to alice), vaultPins = emptyMap(), cleared = mapOf(ALICE to listOf(alice)))
+
+        assertTrue(check.conflicting.isEmpty())
+        assertContentEquals(alice, user.pinnedSignatureKey(userUuid = ALICE))
+    }
+
     /** The user's client once a log-out emptied its store, its key restored from the vault. */
     private fun loggedBackIn(): MlsClient = MlsClient.restore(
         userUuid = USER,

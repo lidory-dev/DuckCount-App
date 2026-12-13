@@ -272,7 +272,8 @@ class VaultRepository(
      * to none, see [ContactBook.withFormerContact].
      *
      * Returns the contacts in [added] the vault pins another identity for than the one they
-     * come with, which stay as the vault held them, see [ContactBook.with].
+     * come with, which stay as the vault held them, see [ContactBook.with], unless it is one the user
+     * cleared the pin of for them, [cleared].
      *
      * The contacts are sealed whole, so any change rewrites all of them, and every kind goes
      * in one write. The write goes against the version they were read at, so a contact
@@ -282,6 +283,7 @@ class VaultRepository(
     suspend fun updateContacts(
         added: Map<String, VaultContact>,
         removed: Map<String, String?>,
+        cleared: Map<String, List<ByteArray>> = emptyMap(),
     ): Result<Set<String>, VaultError> {
         val rootKey = getRootKey() ?: return Result.Error(VaultError.MissingRootKey)
 
@@ -296,7 +298,7 @@ class VaultRepository(
                 ?: return Result.Error(VaultError.MalformedContactBook)
         }
 
-        val update = contactBook.withChanges(added = added, removed = removed)
+        val update = contactBook.withChanges(added = added, removed = removed, cleared = cleared)
 
         val write = writePart(
             rootKey = rootKey,
@@ -310,6 +312,36 @@ class VaultRepository(
             is Result.Success -> Result.Success(update.conflicting)
             is Result.Error -> write
         }
+    }
+
+    /**
+     * Pins [pinned] for [userUuid] in the contact book in place of [cleared], see
+     * [ContactBook.withPinReplaced]: nothing when it pins anything else for them, or nothing. Written
+     * against the version it was read at, as [updateContacts] is.
+     */
+    suspend fun replacePin(userUuid: String, cleared: ByteArray, pinned: ByteArray): EmptyResult<VaultError> {
+        val rootKey = getRootKey() ?: return Result.Error(VaultError.MissingRootKey)
+
+        val read = when (val partRead = readPart(rootKey = rootKey, part = VaultEntryKey.CONTACTS)) {
+            is Result.Success -> partRead.data
+            is Result.Error -> return Result.Error(partRead.error)
+        }
+
+        val plaintext = read.plaintext ?: return Result.Success(Unit)
+
+        val contactBook = ContactBook.parse(plaintext = plaintext)
+            ?: return Result.Error(VaultError.MalformedContactBook)
+
+        val replaced = contactBook.withPinReplaced(userUuid = userUuid, cleared = cleared, pinned = pinned)
+            ?: return Result.Success(Unit)
+
+        return writePart(
+            rootKey = rootKey,
+            keyRing = read.keyRing,
+            part = VaultEntryKey.CONTACTS,
+            plaintext = replaced.serialize(),
+            expectedVersion = read.version,
+        )
     }
 
     /**

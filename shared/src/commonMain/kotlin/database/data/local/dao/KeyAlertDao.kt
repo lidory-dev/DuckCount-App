@@ -1,0 +1,70 @@
+package database.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import database.data.local.entity.ChannelKeyAlertEntity
+import database.data.local.entity.GroupKeyAlertEntity
+import kotlinx.coroutines.flow.Flow
+
+/** The key-change alerts of groups and channels, see [GroupKeyAlertEntity] and [ChannelKeyAlertEntity]. */
+@Dao
+interface KeyAlertDao {
+    /**
+     * Records [alert], unless the group has one already, which stays as it was: the group is read
+     * no further than its Commit. Returns whether it was recorded.
+     */
+    suspend fun recordGroupAlert(alert: GroupKeyAlertEntity): Boolean = insertGroupAlert(alert) != -1L
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGroupAlert(alert: GroupKeyAlertEntity): Long
+
+    @Query("SELECT * FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
+    suspend fun getGroupAlert(groupUuid: String): GroupKeyAlertEntity?
+
+    @Query("SELECT * FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
+    fun getGroupAlertAsFlow(groupUuid: String): Flow<GroupKeyAlertEntity?>
+
+    /** Whether the group [groupUuid] waits on a key-change alert, see [GroupKeyAlertEntity]. */
+    @Query("SELECT EXISTS (SELECT 1 FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid)")
+    suspend fun hasGroupAlert(groupUuid: String): Boolean
+
+    /** Every group waiting on a key-change alert. */
+    @Query("SELECT groupUuid FROM GroupKeyAlertEntity")
+    suspend fun getAlertedGroupUuids(): List<String>
+
+    @Query("DELETE FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
+    suspend fun deleteGroupAlert(groupUuid: String)
+
+    /** Records [alert], unless the channel to its peer has one already. Returns whether it was recorded. */
+    suspend fun recordChannelAlert(alert: ChannelKeyAlertEntity): Boolean = insertChannelAlert(alert) != -1L
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertChannelAlert(alert: ChannelKeyAlertEntity): Long
+
+    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    suspend fun getChannelAlert(peerUuid: String): ChannelKeyAlertEntity?
+
+    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    fun getChannelAlertAsFlow(peerUuid: String): Flow<ChannelKeyAlertEntity?>
+
+    /** Every peer whose channel waits on a key-change alert, see [ChannelKeyAlertEntity]. */
+    @Query("SELECT peerUuid FROM ChannelKeyAlertEntity")
+    suspend fun getAlertedPeerUuids(): List<String>
+
+    @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    suspend fun deleteChannelAlert(peerUuid: String)
+
+    @Query("SELECT * FROM GroupKeyAlertEntity WHERE isAnnounced = false")
+    suspend fun getUnannouncedGroupAlerts(): List<GroupKeyAlertEntity>
+
+    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE isAnnounced = false")
+    suspend fun getUnannouncedChannelAlerts(): List<ChannelKeyAlertEntity>
+
+    @Query("UPDATE GroupKeyAlertEntity SET isAnnounced = true WHERE groupUuid = :groupUuid")
+    suspend fun markGroupAlertAnnounced(groupUuid: String)
+
+    @Query("UPDATE ChannelKeyAlertEntity SET isAnnounced = true WHERE peerUuid = :peerUuid")
+    suspend fun markChannelAlertAnnounced(peerUuid: String)
+}

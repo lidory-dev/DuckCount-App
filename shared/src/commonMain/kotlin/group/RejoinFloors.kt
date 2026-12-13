@@ -167,6 +167,32 @@ class RejoinFloors internal constructor(
         }
     }
 
+    /**
+     * Keeps the floor of the group [groupUuid], still held, as the session's end would, see
+     * [RejoinFloors], raised to [minEpoch], for its MLS state to be deleted and the group rejoined
+     * without a log-out: once the user pinned anew the key a Commit for the epoch before [minEpoch]
+     * was refused for, see [GroupKeyAlerts], or the server replaced the Commit this device took
+     * there, see [GroupSync]. Nothing for a group the database no longer holds.
+     *
+     * Throws [IllegalStateException] when the device is locked, as every read of the vault does.
+     */
+    suspend fun keepFor(groupUuid: String, minEpoch: Long) {
+        val selfUuid = userUuid() ?: return
+        val group = groups().firstOrNull { it.uuid == groupUuid } ?: return
+        val kept = store.read(userUuid = selfUuid)
+
+        val floor = floorOf(group = group, kept = kept[groupUuid], selfUuid = selfUuid, isHeld = true)
+
+        val raised = RejoinFloor(
+            minEpoch = maxOf(floor.minEpoch, minEpoch),
+            removedMembers = floor.removedMembers,
+            members = floor.members,
+            ownerUuid = floor.ownerUuid,
+        )
+
+        store.write(userUuid = selfUuid, floors = kept + (groupUuid to raised))
+    }
+
     override fun forget(userUuid: String) {
         try {
             store.clear(userUuid = userUuid)

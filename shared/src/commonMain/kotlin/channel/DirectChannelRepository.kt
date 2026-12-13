@@ -111,6 +111,24 @@ class DirectChannelRepository(
     }
 
     /**
+     * Deletes the channel to [peerUuid] once the user settled its key-change alert, see
+     * [ChannelKeyAlerts]: every group of it, which [client] holds, and its row emptied, see
+     * [DirectChannelDao.forgetSettled], for the next send to build a new one under the pin the user
+     * chose, unless the peer is blocked. Under the peer's lock, which every change to the groups
+     * their channel names takes.
+     */
+    suspend fun forget(client: MlsClient, peerUuid: String) {
+        withPeerLock(peerUuid = peerUuid) {
+            val channel = directChannelDao.get(peerUuid = peerUuid)
+
+            directChannelDao.forgetSettled(peerUuid = peerUuid)
+
+            listOfNotNull(channel?.mlsGroupId, channel?.previousMlsGroupId, channel?.olderMlsGroupId)
+                .forEach { client.deleteGroupQuietly(mlsGroupId = it) }
+        }
+    }
+
+    /**
      * Whether this device has any reason to have heard of [peerUuid]: they are a contact,
      * or there is a channel row for them because the two have exchanged something before.
      * A contact request the user sent them is no such reason until they answer it: nothing

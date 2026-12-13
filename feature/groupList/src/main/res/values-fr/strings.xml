@@ -43,7 +43,8 @@
     <string name="group_creation_error_unknown">Une erreur est survenue, réessayez</string>
     <string name="group_creation_error_rate_limited">Trop de modifications, réessayez plus tard</string>
     <string name="group_creation_error_awaiting_owner">Le groupe attend que son propriétaire soit en ligne, réessayez plus tard</string>
-    <string name="group_creation_error_awaiting_confirmation">Le groupe est en cours de confirmation par ses membres après votre connexion, réessayez dans une minute</string>
+    <string name="group_creation_error_awaiting_confirmation">Le groupe est en cours de confirmation par ses membres, réessayez dans une minute</string>
+    <string name="group_creation_error_key_changed">La clé d’un membre a changé dans ce groupe. Vérifiez-la d’abord depuis le groupe</string>
     <plurals name="group_creation_error_not_contacts">
         <item quantity="one" tools:ignore="ImpliedQuantity">Impossible d’ajouter %1$s à un groupe pour le moment</item>
         <item quantity="other">Impossible d’ajouter %1$s à un groupe pour le moment</item>

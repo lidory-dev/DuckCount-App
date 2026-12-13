@@ -417,7 +417,11 @@ class ContactRepository(
             return@withLock Result.Error(ContactSyncError.Storage)
         }
 
-        val update = vaultRepository.updateContacts(added = contacts, removed = namesKept(removals = removed))
+        val update = vaultRepository.updateContacts(
+            added = contacts,
+            removed = namesKept(removals = removed),
+            cleared = mlsIdentityRepository.clearedPins(),
+        )
 
         val conflicting = when (update) {
             is Result.Success -> update.data
@@ -445,6 +449,21 @@ class ContactRepository(
 
         failure?.let { Result.Error(it) } ?: Result.Success(Unit)
     }
+
+    /**
+     * Pins [pinned] for [userUuid] in the vault's contact book in place of [cleared], the key the
+     * user cleared the pin of once they found [pinned] theirs after a key-change alert, see
+     * [MlsIdentityRepository.repin] and [vault.ContactBook.withPinReplaced]: so that a device the
+     * vault restores pins it too. Under the backup's lock, which writes the same book. Nothing for
+     * somebody the book pins anything else for, or nothing.
+     */
+    suspend fun repin(userUuid: String, cleared: ByteArray, pinned: ByteArray): EmptyResult<ContactSyncError> =
+        backUpMutex.withLock {
+            when (val replaced = vaultRepository.replacePin(userUuid = userUuid, cleared = cleared, pinned = pinned)) {
+                is Result.Success -> Result.Success(Unit)
+                is Result.Error -> Result.Error(ContactSyncError.Vault(replaced.error))
+            }
+        }
 
     /**
      * The name [backUp] keeps in the vault for each former contact in [removals], see
@@ -610,9 +629,15 @@ class ContactRepository(
             is Result.Error -> return Result.Error(ContactSyncError.Identity(opened.error))
         }
 
+        // A pin the user cleared for a key they found genuine, see MlsIdentityRepository.repin, which
+        // the vault holds still, its write having failed then: this device pinned the new one.
+        val cleared = mlsIdentityRepository.clearedPins()
+
         try {
             book.contacts.forEach { (userUuid, contact) ->
                 val signatureKey = contact.mlsSignaturePublicKey ?: return@forEach
+
+                if (cleared[userUuid].orEmpty().any { it.contentEquals(signatureKey) }) return@forEach
 
                 if (!client.restorePin(peerUuid = userUuid, signatureKey = signatureKey)) {
                     identityConflictDao.insert(IdentityConflictEntity(peerUuid = userUuid))

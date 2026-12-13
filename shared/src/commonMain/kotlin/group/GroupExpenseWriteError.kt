@@ -89,6 +89,14 @@ sealed interface GroupExpenseWriteError : Error {
     data object AwaitingConfirmation : GroupExpenseWriteError
 
     /**
+     * The group waits on a key-change alert, see [database.data.local.entity.GroupKeyAlertEntity]:
+     * a Commit there holds a member under another key than the one this device pinned for them,
+     * and nothing goes into the group until the user settles it, see [GroupKeyAlerts]. Nothing was
+     * written.
+     */
+    data object KeyChanged : GroupExpenseWriteError
+
+    /**
      * Another member changed the expense meanwhile: the server holds a later version than the one
      * edited, which is not this very edit, sent before and taken, its answer lost, the edit form
      * having been open on the one before it as the case may be. This device shows that version once

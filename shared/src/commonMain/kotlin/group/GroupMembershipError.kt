@@ -60,6 +60,13 @@ sealed interface GroupMembershipError : Error {
     data object AwaitingConfirmation : GroupMembershipError
 
     /**
+     * The group waits on a key-change alert, see [database.data.local.entity.GroupKeyAlertEntity],
+     * until the user settles it, see [GroupKeyAlerts]: no change goes into it but the creator's
+     * removal of the member whose key they found not genuine. Nothing was written.
+     */
+    data object KeyChanged : GroupMembershipError
+
+    /**
      * Who is not one of the user's contacts, or no longer, or one this device pinned no identity
      * for yet, as for a creation, see [GroupCreationError.NotContacts].
      */

@@ -34,10 +34,11 @@ sealed interface GroupSyncError : Error {
     data object Storage : GroupSyncError
 
     /**
-     * A Commit from the creator of a group seats a member under an identity other than the one
-     * this device pinned for them, see [uniffi.lidory_crypto_core.MlsException.IdentityKeyMismatch]. It
-     * is left waiting, and the group can go no further than the epoch before it, every later
-     * message waiting behind it, until which identity is theirs is settled.
+     * A message that is no Commit was refused for holding a member under an identity other than the
+     * one this device pinned for them, see
+     * [uniffi.lidory_crypto_core.MlsException.IdentityKeyMismatch]. It is left waiting, and the group
+     * can go no further, every later message waiting behind it. A Commit refused so is no failure
+     * but a key-change alert, for the user to settle, see [GroupKeyAlerts].
      *
      * Names nobody, as this is logged: who is in which of the user's groups is nobody else's
      * business.

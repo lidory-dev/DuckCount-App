@@ -64,6 +64,12 @@ enum class ExpenseWriteError {
      */
     AWAITING_CONFIRMATION,
 
+    /**
+     * A member's key in the expense's group is not the one this device pinned for them, and nothing
+     * is written in the group until the user verified it, from the group's screen.
+     */
+    KEY_CHANGED,
+
     /** The server's limit on the group expenses one user writes is reached for now. */
     RATE_LIMITED,
 
@@ -93,6 +99,7 @@ fun ExpenseWriteError.messageRes(): Int = when (this) {
     ExpenseWriteError.CREATION_PENDING -> R.string.write_error_creation_pending
     ExpenseWriteError.AWAITING_OWNER -> R.string.write_error_awaiting_owner
     ExpenseWriteError.AWAITING_CONFIRMATION -> R.string.write_error_awaiting_confirmation
+    ExpenseWriteError.KEY_CHANGED -> R.string.write_error_key_changed
     ExpenseWriteError.RATE_LIMITED -> R.string.write_error_rate_limited
     ExpenseWriteError.KEY_MISSING -> R.string.write_error_key_missing
     ExpenseWriteError.UNKNOWN -> R.string.write_error_unknown

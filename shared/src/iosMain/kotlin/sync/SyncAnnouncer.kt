@@ -9,11 +9,14 @@ import group.GroupDeletion
 import group.GroupRemoval
 import group.GroupSyncAnnouncer
 import group.GroupSyncPass
+import group.KeyChangeAnnouncement
+import group.KeyChangeAnnouncements
 
 /**
  * What one sync read that the user is to be told about, as Android's `PushSyncWorker` tells it: who
  * turned up and who left of the contacts, the groups joined, left behind and deleted, the one-time
- * expenses arriving and changing, and the groups' expenses that concern the user.
+ * expenses arriving and changing, the groups' expenses that concern the user, and the key-change
+ * alerts recorded.
  */
 class SyncAnnouncements(
     val contactArrivals: List<ContactArrival>,
@@ -26,6 +29,9 @@ class SyncAnnouncements(
     val expenseArrivals: List<ExpenseArrival>,
     val expenseChanges: List<ExpenseChange>,
     val groupExpenseUpdates: List<GroupExpenseUpdate>,
+
+    /** The key-change alerts recorded since the last told, in groups and conversations, see [KeyChangeAnnouncements]. */
+    val keyChanges: List<KeyChangeAnnouncement>,
 ) {
     internal companion object {
         /** What a sync of the groups alone read, see [AnnouncingGroupSyncAnnouncer]. */
@@ -38,6 +44,7 @@ class SyncAnnouncements(
             expenseArrivals = emptyList(),
             expenseChanges = emptyList(),
             groupExpenseUpdates = emptyList(),
+            keyChanges = emptyList(),
         )
     }
 }
