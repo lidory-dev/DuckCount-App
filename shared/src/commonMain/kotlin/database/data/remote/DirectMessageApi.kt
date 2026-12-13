@@ -213,8 +213,11 @@ sealed interface ChannelCommitAnswer {
 
     /**
      * The JSON `409` of a Commit for an epoch another Commit is recorded for, or below one: the
-     * peer's update took that epoch first. Nothing was stored, and the Commit is of no use any more:
-     * the user reads the peer's.
+     * peer's update took that epoch first. Nothing of this Commit was stored, by this send or an
+     * earlier one whose answer was lost: the server keeps the record of each sender's latest Commit
+     * in a channel however old, and answers its resend as [Stored] even once the peer committed past
+     * it, while a device resends only the latest it sent, building none while one waits. The Commit
+     * is of no use any more: the user reads the peer's.
      */
     data object Taken : ChannelCommitAnswer
 

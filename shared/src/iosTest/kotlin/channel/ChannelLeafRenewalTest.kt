@@ -328,6 +328,45 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * The server stores Alice's update and its answer is lost, and her device goes unsynced for weeks,
+     * while Bob takes it and renews his own leaf over it. Sent again at last, it is answered as stored
+     * all the same, the server keeping each sender's latest Commit: her device applies it, then reads
+     * Bob's update and what he sent after it.
+     */
+    @Test
+    fun `an update whose answer was lost is applied however late it is sent again`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+
+        server.losesAnswersTo = ALICE
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        val (alices, bobs) = server.commits()
+
+        assertEquals(ALICE, alices.sender)
+        assertEquals(BOB, bobs.sender)
+        assertEquals(firstEpoch + 1, commitEpochOf(bobs.message))
+        assertEquals(firstEpoch + 2, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        bobDevice.send(text = "after both updates")
+
+        server.losesAnswersTo = null
+        now += 40.days.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf(ChannelCommitAnswer.Stored, ChannelCommitAnswer.Stored), server.answersTo(ALICE))
+        assertEquals(firstEpoch + 2, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertEquals(listOf("after both updates"), aliceDevice.offered)
+        assertEquals(2, server.commits().size)
+    }
+
+    /**
      * The server stores Alice's update and its answer is lost, then something on the way answers its
      * resends a plain `404`, which says nothing of the first: her device keeps it, reads nothing of
      * Bob's, who took it, and sends it again only once a wait is over, twice as long after each. Once
