@@ -2483,7 +2483,9 @@ class GroupSync internal constructor(
      * already, which it joins anew. The key kept as the group's is that of the last epoch reached,
      * not backed up yet: its copy goes up once the pass is through with every group, see
      * [GroupKeyCopies.putUp], unless the catch-up removed the user again, see [drain]. Every one
-     * the group gave, or the chain led back to, is kept as its generation, see [GroupKeyEntity], and
+     * the group gave, or the chain led back to, is kept as its generation, see [GroupKeyEntity], one
+     * a Commit read after the Welcome gave with the message holding it, which tells a replacement
+     * of that Commit from the Commit handed back, see [GroupKeyEntity.commitMessageUuid], and
      * the signature key each member held in the Welcome's tree and every Commit after it, see
      * [GroupMemberSignatureKeyEntity]. A group the catch-up leaves behind the server, see
      * [standing], is kept as waiting for its owner, see [GroupEntity.isAwaitingOwner]. The user's
@@ -2584,7 +2586,13 @@ class GroupSync internal constructor(
 
                 // In the order the epochs come in, the last the group's.
                 val derived = listOfNotNull(welcomeKey?.entityOf(groupUuid = group.uuid, isLinkOwed = false)) +
-                    caughtUp.groupKeys.map { it.entityOf(groupUuid = group.uuid, isLinkOwed = true) }
+                    caughtUp.groupKeys.map {
+                        it.entityOf(
+                            groupUuid = group.uuid,
+                            isLinkOwed = true,
+                            commitMessageUuid = caughtUp.commitMessageUuids[it.epoch],
+                        )
+                    }
 
                 val opened = derived.takeIf { it.isNotEmpty() }?.let { keys ->
                     openListed(

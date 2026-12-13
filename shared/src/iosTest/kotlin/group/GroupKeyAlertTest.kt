@@ -475,6 +475,49 @@ class GroupKeyAlertTest {
             assertEquals(setOf(ALICE, CAROL), carol.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
         }
 
+    /**
+     * Dave joins from Alice's Welcome and, in the same pass, reads Bob's update, which Alice refuses
+     * for Bob's key and replaces with his removal: Dave's next pass finds her Commit for the epoch his
+     * Welcome let him in at, one his device left by an update it read as it joined, forgets that
+     * branch and rejoins the group.
+     */
+    @Test
+    fun `a Commit read as the group was joined and replaced since has the joiner rejoin`() = runBlocking<Unit> {
+        dave.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+
+        val daveDevice = Device(client = dave, userUuid = DAVE, mlsGroupId = null)
+
+        aliceSeatsDave()
+
+        assertNull(bobDevice.sync().failure)
+
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+
+        val update = server.messagesTo(DAVE).last()
+
+        assertNull(daveDevice.sync().failure)
+        assertEquals(3L, daveDevice.group().keyGeneration)
+        assertEquals(update.uuid, daveDevice.keys.getValue(3L).commitMessageUuid)
+
+        assertNull(aliceDevice.sync().failure)
+        assertNotNull(aliceDevice.alerts[GROUP])
+        assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+        assertNull(daveDevice.sync().failure)
+        assertNull(daveDevice.group().mlsGroupId)
+        assertEquals(2L, daveDevice.group().keyGeneration)
+        assertTrue(DAVE in server.requests)
+
+        assertNull(aliceDevice.sync().failure)
+        assertNull(daveDevice.sync().failure)
+
+        val rejoined = assertNotNull(daveDevice.group().mlsGroupId)
+
+        assertEquals(setOf(ALICE, CAROL, DAVE), dave.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
+    }
+
     /** A Commit this device took, handed back as its acknowledgement was lost, is no replacement. */
     @Test
     fun `a Commit handed back after its acknowledgement was lost is not taken for a replacement`() = runBlocking<Unit> {
@@ -614,7 +657,7 @@ class GroupKeyAlertTest {
 
         alice.applyPendingCommitIn(mlsGroupId = mlsGroupId, groupUuid = on.groupUuid)
 
-        on.seats(userUuid = DAVE, commit = added.commit)
+        on.seats(userUuid = DAVE, commit = added.commit, welcome = added.welcome)
     }
 
     /**
@@ -722,10 +765,14 @@ class GroupKeyAlertTest {
             }
         }
 
-        /** Alice's Commit adding [userUuid], stored for the members it finds, as an addition is. */
-        fun seats(userUuid: String, commit: ByteArray) {
+        /**
+         * Alice's Commit adding [userUuid], stored for the members it finds, as an addition is, and the
+         * Welcome letting them in, [welcome], stored for them.
+         */
+        fun seats(userUuid: String, commit: ByteArray, welcome: ByteArray) {
             stores(commit = commit, senderUuid = ALICE, departedMemberUuids = emptyList())
             members += userUuid
+            waitingFor(userUuid) += groupMessageOf(uuid = "${groupUuid.take(4)}-m${++messageCount}", senderUuid = ALICE, message = welcome)
         }
 
         fun selfUpdate(senderUuid: String, body: SelfUpdateBody): GroupMembershipAnswer =
@@ -885,21 +932,18 @@ class GroupKeyAlertTest {
     }
 
     /**
-     * One member's device, holding Alice's group as joined, its MLS state in [mlsGroupId], and any
-     * other a test has it hold, see [holds], with the group sync, changer, sender, rejoiner, leaver
+     * One member's device, holding Alice's group as joined, its MLS state in [mlsGroupId], unless
+     * null, the device joining it through the group sync then, and any other a test has it hold, see
+     * [holds], with the group sync, changer, sender, rejoiner, leaver
      * and key-change alerts every device runs, its pins changed in the library as
      * [MlsIdentityRepository.repin][mls.MlsIdentityRepository.repin] does.
      */
-    private inner class Device(val client: MlsClient, val userUuid: String, mlsGroupId: ByteArray) {
-        val groups = mutableMapOf(GROUP to heldGroup(groupUuid = GROUP, mlsGroupId = mlsGroupId, groupKey = firstKey))
-        val members = mutableMapOf(GROUP to server.members.map { memberOf(userUuid = it, groupUuid = GROUP) })
+    private inner class Device(val client: MlsClient, val userUuid: String, mlsGroupId: ByteArray?) {
+        val groups = mutableMapOf<String, GroupEntity>()
+        val members = mutableMapOf<String, List<GroupMemberEntity>>()
 
         /** The keys this device holds of each group, by generation. */
-        val keysByGroup = mutableMapOf(
-            GROUP to mutableMapOf(
-                FIRST_KEY_GENERATION to GroupKeyEntity(groupUuid = GROUP, generation = FIRST_KEY_GENERATION, groupKey = firstKey),
-            ),
-        )
+        val keysByGroup = mutableMapOf<String, MutableMap<Long, GroupKeyEntity>>()
 
         /** The keys this device holds of Alice's group, by generation. */
         val keys: MutableMap<Long, GroupKeyEntity>
@@ -938,8 +982,7 @@ class GroupKeyAlertTest {
         var stopsAsBranchIsForgotten = false
 
         init {
-            keyCopies.copies[GROUP] = keyCopies.copyOf(groupKey = firstKey, sealedFor = GROUP, keyGeneration = FIRST_KEY_GENERATION)
-            keyCopies.generations[GROUP] = FIRST_KEY_GENERATION
+            mlsGroupId?.let { holds(held = server, mlsGroupId = it, groupKey = firstKey) }
         }
 
         fun keysOf(groupUuid: String): MutableMap<Long, GroupKeyEntity> = keysByGroup.getOrPut(groupUuid) { mutableMapOf() }
@@ -1082,7 +1125,12 @@ class GroupKeyAlertTest {
             keyLinks = { groupUuid -> serverOf(groupUuid).links(userUuid = userUuid) },
             isUnblockedContact = { true },
             client = { Result.Success(client) },
-            save = { _, _, _, _ -> error("Nobody joins anything here.") },
+            save = { group, groupMembers, groupKeys, groupSignatureKeys ->
+                groups[group.uuid] = group
+                members[group.uuid] = groupMembers
+                groupKeys.forEach { keysOf(group.uuid)[it.generation] = it }
+                record(groupSignatureKeys)
+            },
             memberUuidsOf = { groupUuid -> members[groupUuid].orEmpty().map { it.userUuid } },
             replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
             recordSignatureKeys = ::record,
