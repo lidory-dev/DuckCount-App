@@ -680,6 +680,49 @@ class GroupSyncLeafRenewalTest {
         }
 
     /**
+     * Its first send's answer lost, Bob's update is sent again once he set his clock back a day, and
+     * heard `429`: a send dated later than the clock counts as one that can no longer be stored, so
+     * the update goes as for a first send, and the group is read, rather than held a day.
+     */
+    @Test
+    fun `an update whose lost send is dated later than the clock goes as one lapsed`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertNull(bobDevice.sync().failure)
+
+        now -= 1.days.inWholeMilliseconds
+        server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 30)
+        bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertEquals(listOf("post"), bobDevice.acknowledged)
+        assertEquals(now + 30.seconds.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+    }
+
+    /**
+     * Bob's clock set back a day as his update is sent again, which hears `429` while the send
+     * before it may still be stored: the update is kept, and the next sync booked no further off
+     * than such a send can last, not a day and more.
+     */
+    @Test
+    fun `an update kept for its lost send waits no longer than a request lasts`() = runBlocking<Unit> {
+        server.holdsBackNextUpdate = true
+
+        assertNull(bobDevice.sync().failure)
+
+        now += 60.seconds.inWholeMilliseconds
+        server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 1.days.inWholeSeconds)
+        server.onUpdate = { now -= 1.days.inWholeMilliseconds }
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+        assertTrue(COMMIT_REQUEST_LIFETIME.inWholeSeconds in bobDevice.resends.seconds)
+    }
+
+    /**
      * The library refusing to build the update, as it does for good in a group an older client let
      * grow past its bounds: reported once, and due again a day on, not tried at every sync.
      */

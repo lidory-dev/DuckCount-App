@@ -95,7 +95,8 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  * since, the update stays pending, sent again once it has: its nonce then tells whether that send
  * was stored. Past it, a `429` drops it as for a first send, and a `404` leaves it waiting, booking
  * nothing, until the listing shows the group still in the epoch it was built in, see
- * [settleUnreleased]. The group is held back that long at most, never for a `Retry-After`.
+ * [settleUnreleased]. The group is held back that long at most, never for a `Retry-After`, nor for
+ * a clock set back: a send dated later than now counts as past it.
  *
  * Once this device applied the owner's replacement of a Commit that the server took, the next sync
  * is booked at once: the server may list a generation for the group to climb back to, see
@@ -325,14 +326,14 @@ class GroupMembershipSender internal constructor(
      * Keeps [change], an update a send of which the server just answered without storing it, while
      * an earlier send, gone out at [unsettledSince], may still be stored, see [GroupMembershipSender]:
      * that send recorded again as the latest that may be, and the next sync booked for when it no
-     * longer can be, see [COMMIT_REQUEST_LIFETIME].
+     * longer can be, see [COMMIT_REQUEST_LIFETIME], never further off than that, the clock set back.
      */
     private suspend fun keepUnsettled(change: PendingMembershipChange.SelfUpdate, unsettledSince: Long) {
         markSent(change.groupUuid, unsettledSince)
 
         val left = unsettledSince + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds - now()
 
-        resendScheduler.resendAfter(seconds = ((left + 999) / 1000).coerceAtLeast(1))
+        resendScheduler.resendAfter(seconds = ((left + 999) / 1000).coerceIn(1, COMMIT_REQUEST_LIFETIME.inWholeSeconds))
     }
 
     /**
@@ -567,7 +568,7 @@ class GroupMembershipSender internal constructor(
                 change = change,
                 group = group,
                 client = client,
-                unsettledSince = sentBefore?.takeIf { sentAt - it < COMMIT_REQUEST_LIFETIME.inWholeMilliseconds },
+                unsettledSince = sentBefore?.takeIf { sentAt - it in 0 until COMMIT_REQUEST_LIFETIME.inWholeMilliseconds },
             )
         }
 
