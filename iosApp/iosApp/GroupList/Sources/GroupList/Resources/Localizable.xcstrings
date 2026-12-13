@@ -31,12 +31,12 @@
         }
       }
     },
-    "%@ will be removed from the group, and your phone keeps trusting the key it had for them." : {
+    "%@ will be removed from the group, and your phone keeps trusting the key it had for them. Anything the other members added or changed in the group since that change will be lost for everyone." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne."
+            "value" : "%@ sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne. Tout ce que les autres membres ont ajouté ou modifié dans le groupe depuis ce changement sera perdu pour tout le monde."
           }
         }
       }

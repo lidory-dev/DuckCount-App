@@ -141,6 +141,6 @@
     <string name="key_change_screen_title">Changement de clé</string>
     <string name="key_change_group_explanation">Un changement dans ce groupe donne à %1$s une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne.</string>
     <string name="key_change_remove">Retirer %1$s</string>
-    <string name="key_change_remove_confirmation">%1$s sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne.</string>
+    <string name="key_change_remove_confirmation">%1$s sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne. Tout ce que les autres membres ont ajouté ou modifié dans le groupe depuis ce changement sera perdu pour tout le monde.</string>
     <string name="key_change_leave_confirmation">Vous quitterez le groupe, et votre téléphone garde la clé qu’il connaissait pour %1$s. Seule la personne qui a créé le groupe peut vous y rajouter.</string>
 </resources>

@@ -1173,11 +1173,16 @@ class GroupSync internal constructor(
      * below that floor, and the rejoin waits, its request kept open, until the creator's device
      * climbs back there, see [GroupDto.catchUpEpoch]. Every Commit of the branch the server
      * dropped is undone there with the keys of the epochs it led to, see
-     * [GroupDao.forgetReplacedBranch]: the group is under keys its creator's device lacks, and
-     * anything it sealed there no member could read. Returns what kept
-     * it from being done, the state left for the next sync, which reads the replacement again. A
-     * process that does not live from the deletion to the forgetting leaves a state gone that the
-     * database still names, which the next sync forgets, see [forgetDeleted], the floor kept first.
+     * [GroupDao.forgetReplacedBranch]: the group is under keys its creator's device lacks. What the
+     * user wrote at the generations past [epoch], versions of expenses and their deletion flags,
+     * existing expenses they edited included, stays sealed under keys of the branch the server
+     * reverted, which nobody holds any more, its links and key copies deleted: lost to every member,
+     * as what every other member whose device took the Commits replaced wrote there, which the
+     * creator's screen tells them before they remove the member, see [GroupKeyAlerts.reject].
+     * Returns what kept it from being done, the state left for the next sync, which reads the
+     * replacement again. A process that does not live from the deletion to the forgetting leaves a
+     * state gone that the database still names, which the next sync forgets, see [forgetDeleted],
+     * the floor kept first.
      *
      * The creator replaces a Commit their device alone refused, a member's whose key they found not
      * to be theirs, see [GroupKeyAlerts], every other member's device having taken it: one of those

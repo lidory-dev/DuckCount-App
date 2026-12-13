@@ -168,7 +168,9 @@ sealed interface KeyAlertError : Error {
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
  *    the one refused, see [GroupMembershipChanger.replaceUnderGroupsLock]: every other member's
- *    device, which took the one replaced, rejoins the group then, see [GroupSync], and one that
+ *    device, which took the one replaced, rejoins the group then, see [GroupSync], what its user
+ *    wrote since that Commit lost to everybody, sealed under keys of the epochs reverted, which
+ *    nobody holds any more, and which the creator is told before they remove the member; one that
  *    refused it too reads the replacement, its alert dropped once the server no longer lists the
  *    Commit it was raised for.
  *
@@ -410,7 +412,9 @@ class GroupKeyAlerts internal constructor(
     /**
      * Settles the alert of the group [groupUuid] as the user found the key not genuine, or had none
      * to verify, see [KeyToVerify.NothingToVerify]: the pin stays, and the user leaves the group, or,
-     * its creator, removes the member, see [GroupKeyAlerts]. The alert goes once that is done.
+     * its creator, removes the member, see [GroupKeyAlerts], which reverts the refused Commit and
+     * every one after it, and loses what the other members wrote since. The alert goes once that is
+     * done.
      */
     suspend fun reject(groupUuid: String): EmptyResult<KeyAlertError> = unlessLocked {
         val selfUuid = userUuid() ?: return@unlessLocked Result.Error(KeyAlertError.NoSession)

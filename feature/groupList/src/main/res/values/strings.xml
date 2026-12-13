@@ -141,6 +141,6 @@
     <string name="key_change_screen_title">Key change</string>
     <string name="key_change_group_explanation">A change in this group gives %1$s a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs.</string>
     <string name="key_change_remove">Remove %1$s</string>
-    <string name="key_change_remove_confirmation">%1$s will be removed from the group, and your phone keeps trusting the key it had for them.</string>
+    <string name="key_change_remove_confirmation">%1$s will be removed from the group, and your phone keeps trusting the key it had for them. Anything the other members added or changed in the group since that change will be lost for everyone.</string>
     <string name="key_change_leave_confirmation">You’ll leave the group, and your phone keeps trusting the key it had for %1$s. Only the person who created the group can add you back.</string>
 </resources>

@@ -31,7 +31,7 @@ struct KeyVerificationView: View {
 
     private var rejectConfirmation: String {
         isCreator
-            ? String(localized: "\(name) will be removed from the group, and your phone keeps trusting the key it had for them.", bundle: .module)
+            ? String(localized: "\(name) will be removed from the group, and your phone keeps trusting the key it had for them. Anything the other members added or changed in the group since that change will be lost for everyone.", bundle: .module)
             : String(localized: "You’ll leave the group, and your phone keeps trusting the key it had for \(name). Only the person who created the group can add you back.", bundle: .module)
     }
 
