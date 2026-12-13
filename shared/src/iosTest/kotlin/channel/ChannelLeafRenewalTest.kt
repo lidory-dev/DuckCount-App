@@ -60,6 +60,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
 private const val BOB = "22222222-2222-2222-2222-222222222222"
 private const val CAROL = "33333333-3333-3333-3333-333333333333"
+private const val DAVE = "44444444-4444-4444-4444-444444444444"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
@@ -538,7 +539,7 @@ class ChannelLeafRenewalTest {
     @Test
     fun `an update answered a plain 404 as it first goes out waits a day in its channel only`() =
         runBlocking<Unit> {
-            val toCarol = channelWithCarol()
+            val toCarol = channelWith(peerUuid = CAROL, secret = 3)
 
             aliceDevice.holdChannel(dueAt = now)
             aliceDevice.holdChannelTo(peerUuid = CAROL, mlsGroupId = toCarol, dueAt = now + 1.hours.inWholeMilliseconds)
@@ -693,14 +694,19 @@ class ChannelLeafRenewalTest {
     /**
      * A server that takes no Commit to a channel yet refuses Alice's update, due in her channels to
      * Bob and to Carol both: it is dropped, nothing is reported, and no update goes to anybody until a
-     * day on, one sync booked for then. Once the server takes them, both go.
+     * day on, one sync booked for then. Her channel to Dave, held before renewals were kept track of
+     * and not reached by the pass, is first due no sooner. Once the server takes them, those due go.
      */
     @Test
     fun `an update refused by a server taking no channel Commit has every channel wait a day`() = runBlocking<Unit> {
-        val toCarol = channelWithCarol()
+        val toCarol = channelWith(peerUuid = CAROL, secret = 3)
+        val toDave = channelWith(peerUuid = DAVE, secret = 4)
 
         aliceDevice.holdChannel(dueAt = now)
         aliceDevice.holdChannelTo(peerUuid = CAROL, mlsGroupId = toCarol, dueAt = now)
+        aliceDevice.holdChannelTo(peerUuid = DAVE, mlsGroupId = toDave, dueAt = null)
+
+        assertEquals(listOf(BOB, CAROL, DAVE), aliceDevice.database.directChannelDao.getHeld().map { it.peerUuid })
 
         server.takesNoCommits = true
 
@@ -717,6 +723,10 @@ class ChannelLeafRenewalTest {
 
         assertEquals(dayOn, aliceDevice.channel().leafRenewalDueAt)
         assertEquals(dayOn, aliceDevice.channelTo(peerUuid = CAROL).leafRenewalDueAt)
+
+        val daveDueAt = assertNotNull(aliceDevice.channelTo(peerUuid = DAVE).leafRenewalDueAt)
+
+        assertTrue(daveDueAt in dayOn..now + 7.days.inWholeMilliseconds, "$daveDueAt")
         assertEquals(listOf(1.days.inWholeSeconds), aliceDevice.booked.seconds)
 
         now += 1.hours.inWholeMilliseconds
@@ -729,7 +739,10 @@ class ChannelLeafRenewalTest {
 
         assertIs<Result.Success<Unit>>(aliceDevice.sync())
 
-        assertEquals(setOf(BOB, CAROL), server.commits().map { it.recipient }.toSet())
+        assertEquals(
+            setOfNotNull(BOB, CAROL, DAVE.takeIf { daveDueAt == dayOn }),
+            server.commits().map { it.recipient }.toSet(),
+        )
         assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
         assertFalse(alice.rosterOf(mlsGroupId = toCarol).hasPendingCommit)
         assertRenewedAt(aliceDevice.channelTo(peerUuid = CAROL), renewedAt = now)
@@ -772,14 +785,62 @@ class ChannelLeafRenewalTest {
         }
 
     /**
-     * Has Alice build a channel with Carol from a key package of hers, and Carol join it from the
-     * Welcome, pinning each other, and returns its id.
+     * Alice's updates to Bob and to Carol both went unanswered, the one to Bob lost on the way, the
+     * one to Carol stored, before the server took no Commit to a channel, as one of its instances not
+     * switched yet does. Sent again, the one to Bob first, it is refused as such and dropped, every
+     * channel waiting a day; the one to Carol is still sent, answered as stored, and applied.
      */
-    private suspend fun channelWithCarol(): ByteArray {
-        val carol = MlsClient(userUuid = CAROL, secret = ByteArray(32) { 3 }, store = InMemoryMlsStore())
-        val created = alice.createGroupWith(invitee = carol.inviteeKeyPackage())
+    @Test
+    fun `an update stored is still sent again after another is refused by a server taking no channel Commit`() =
+        runBlocking<Unit> {
+            val toCarol = channelWith(peerUuid = CAROL, secret = 3)
+            val carolsFirstEpoch = alice.rosterOf(mlsGroupId = toCarol).epoch
 
-        carol.joinGroupFrom(welcome = created.welcome, peerUuid = ALICE, pinPeer = true)
+            aliceDevice.holdChannel(dueAt = now)
+            aliceDevice.holdChannelTo(peerUuid = CAROL, mlsGroupId = toCarol, dueAt = now)
+
+            server.losesOnTheWayTo = BOB
+            server.losesAnswersTo = ALICE
+
+            assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+
+            assertEquals(CAROL, server.commits().single().recipient)
+            assertEquals(
+                listOf(BOB, CAROL),
+                aliceDevice.database.directChannelDao.getPendingUpdates().map { it.peerUuid },
+            )
+
+            server.losesOnTheWayTo = null
+            server.losesAnswersTo = null
+            server.takesNoCommits = true
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(
+                listOf(ChannelCommitAnswer.Stored, ChannelCommitAnswer.Closed, ChannelCommitAnswer.Stored),
+                server.answersTo(ALICE),
+            )
+            assertEquals(1, server.commits().size)
+            assertTrue(aliceDevice.database.directChannelDao.getPendingUpdates().isEmpty())
+
+            assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+            assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+            assertEquals(now + 1.days.inWholeMilliseconds, aliceDevice.channel().leafRenewalDueAt)
+
+            assertFalse(alice.rosterOf(mlsGroupId = toCarol).hasPendingCommit)
+            assertEquals(carolsFirstEpoch + 1, alice.rosterOf(mlsGroupId = toCarol).epoch)
+            assertRenewedAt(aliceDevice.channelTo(peerUuid = CAROL), renewedAt = now)
+        }
+
+    /**
+     * Has Alice build a channel with [peerUuid], whose secret is [secret] repeated, from a key package
+     * of theirs, and them join it from the Welcome, pinning each other, and returns its id.
+     */
+    private suspend fun channelWith(peerUuid: String, secret: Byte): ByteArray {
+        val peer = MlsClient(userUuid = peerUuid, secret = ByteArray(32) { secret }, store = InMemoryMlsStore())
+        val created = alice.createGroupWith(invitee = peer.inviteeKeyPackage())
+
+        peer.joinGroupFrom(welcome = created.welcome, peerUuid = ALICE, pinPeer = true)
 
         return created.mlsGroupId
     }
@@ -907,6 +968,9 @@ class ChannelLeafRenewalTest {
         /** The user whose Commits something on the way answers a plain `404`, never forwarding them, if any. */
         var answersNotFoundTo: String? = null
 
+        /** The recipient whose Commits are lost on the way, unanswered, never reaching the server, if any. */
+        var losesOnTheWayTo: String? = null
+
         private val tries = mutableMapOf<String, Int>()
 
         /** The refusal every Commit gets, before anything is stored, while set. */
@@ -946,6 +1010,10 @@ class ChannelLeafRenewalTest {
             tries[sender] = triesFrom(sender) + 1
 
             if (sender == answersNotFoundTo) return ChannelCommitAnswer.Refused(NetworkError.NOT_FOUND)
+
+            if (body.recipientUserUuid == losesOnTheWayTo) {
+                return ChannelCommitAnswer.Failed(NetworkError.REQUEST_TIMEOUT)
+            }
 
             beforeNextCommitFrom.remove(sender)?.invoke()
 
