@@ -197,7 +197,7 @@ sealed interface KeyAlertError : Error {
  * is [GroupDao.forgetForRejoin], [leave] is
  * [GroupLeaver.leave] and [removeMember] is [GroupMembershipChanger.replaceUnderGroupsLock], or what
  * a test stands in for any of them. [resendScheduler] books the sync that reads a group again, see
- * [finish].
+ * [confirm] and [finish].
  */
 class GroupKeyAlerts internal constructor(
     private val userUuid: () -> String?,
