@@ -317,6 +317,9 @@ internal object NoChannels : DirectChannelDao {
 
     override suspend fun markRenewed(peerUuid: String, mlsGroupId: ByteArray, commitEpoch: Long, dueAt: Long) =
         error("Not used here")
+
+    override suspend fun deleteKeyAlertIn(peerUuid: String, mlsGroupId: ByteArray) = error("Not used here")
+    override suspend fun mayHold(peerUuid: String, mlsGroupId: ByteArray): Boolean = error("Not used here")
 }
 
 /** No expense key awaited from anybody. */

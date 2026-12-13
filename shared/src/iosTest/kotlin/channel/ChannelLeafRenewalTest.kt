@@ -1,6 +1,7 @@
 package channel
 
 import androidx.room.Room
+import androidx.room.useReaderConnection
 import authenticationUtils.SessionExpiry
 import contact.ContactSyncError
 import androidx.sqlite.driver.NativeSQLiteDriver
@@ -9,6 +10,7 @@ import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.IdentityConflictEntity
+import database.data.local.entity.OutgoingContactRequestEntity
 import database.data.remote.ChannelCommitAnswer
 import database.data.remote.DirectMessageDto
 import database.data.remote.ListDirectMessagesResponse
@@ -38,6 +40,7 @@ import mls.MlsIdentityRepository
 import mls.commitEpochOf
 import mls.createGroupWith
 import mls.encryptApplicationMessage
+import mls.holdsGroup
 import mls.inviteeKeyPackage
 import mls.isRejoinCommit
 import mls.joinGroupFrom
@@ -1255,6 +1258,102 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * Alice removed Bob as a contact as her device read his update refused for her pin, and deleting
+     * the channel's group failed: the alert names a group the channel no longer holds, which her
+     * device still does. His update, read there again, is settled unread, nothing of it taken, the
+     * group deleted with the alert, and nothing he sends is held back. Once Alice pins his own key,
+     * his next channel is read, and nothing he sent in the group left.
+     */
+    @Test
+    fun `a refused update in a group the channel dropped is settled unread and the group deleted`() =
+        runBlocking<Unit> {
+            now = nowEpochMilliseconds() + 1.minutes.inWholeMilliseconds
+
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+            bobDevice.holdChannel(dueAt = now)
+
+            assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+            val update = server.commits().single()
+            val after = bobDevice.send(text = "after Bob's update")
+
+            aliceDevice.database.directChannelDao.forgetRemoved(peerUuid = BOB)
+            aliceDevice.database.keyAlertDao.recordChannelAlert(
+                ChannelKeyAlertEntity(
+                    peerUuid = BOB,
+                    mlsGroupId = channel,
+                    epoch = firstEpoch,
+                    messageUuid = update.uuid,
+                    pinnedAtAlert = mallory.signaturePublicKey(),
+                ),
+            )
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertTrue(update.uuid in aliceDevice.acknowledged)
+            assertTrue(after.uuid in aliceDevice.acknowledged)
+            assertTrue(server.waitingFor(ALICE).isEmpty())
+            assertFalse(alice.holdsGroup(mlsGroupId = channel))
+            assertNull(aliceDevice.alertedGroup())
+            assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+            assertTrue(aliceDevice.offered.isEmpty())
+
+            alice.pinInstead(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+            val rebuilt = rebuildForAlice(isLastResort = false)
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(listOf("rebuilt"), aliceDevice.offered)
+            assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+        }
+
+    /**
+     * Bob's update is refused for Alice's pin in the group of the request she sent him, which his
+     * answer makes their channel: the alert holds what he sends from it on, the group kept, and it
+     * shows once the channel holds that group.
+     */
+    @Test
+    fun `a refused update in the group of a contact request is held until the channel holds it`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            aliceDevice.database.contactRequestDao.insertOutgoing(
+                OutgoingContactRequestEntity(
+                    mlsGroupId = channel,
+                    recipientUserUuid = BOB,
+                    handedProfileKeyHash = "hash",
+                ),
+            )
+            bobDevice.holdChannel(dueAt = now)
+
+            assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+            val update = server.commits().single()
+
+            bobDevice.send(text = "after Bob's update")
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertTrue(update.uuid !in aliceDevice.acknowledged)
+            assertEquals(2, server.waitingFor(ALICE).size)
+            assertTrue(alice.holdsGroup(mlsGroupId = channel))
+            assertContentEquals(channel, aliceDevice.alertedGroup())
+            assertTrue(aliceDevice.offered.isEmpty())
+            assertNull(aliceDevice.keyAlerts.observe(peerUuid = BOB).first())
+
+            aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+            assertEquals(
+                ChannelKeyAlert(peerUuid = BOB, peerName = null),
+                aliceDevice.keyAlerts.observe(peerUuid = BOB).first(),
+            )
+            assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+        }
+
+    /**
      * The vault refuses the pin Alice's confirmation of Bob's key replaces there first: nothing
      * changed, her phone pinning Mallory's key still, and the alert holding his messages stays.
      */
@@ -1532,6 +1631,7 @@ class ChannelLeafRenewalTest {
             renewLeaves = renewal::renewDue,
             alertedPeers = database.keyAlertDao::getAlertedPeerUuids,
             recordKeyAlert = database.keyAlertDao::recordChannelAlert,
+            keepAlertGroup = channels::keepAlertGroup,
         )
 
         /** Whether the vault refuses the pin a key-change alert's settling replaces there. */
@@ -1603,6 +1703,16 @@ class ChannelLeafRenewalTest {
 
         suspend fun keyToVerify(): KeyToVerify =
             assertIs<Result.Success<KeyToVerify>>(keyAlerts.keyToVerify(peerUuid = peerUuid)).data
+
+        /** The group the alert of the channel to the peer names, whether or not the channel holds it. */
+        suspend fun alertedGroup(): ByteArray? =
+            database.useReaderConnection { connection ->
+                connection.usePrepared("SELECT mlsGroupId FROM ChannelKeyAlertEntity WHERE peerUuid = ?") { statement ->
+                    statement.bindText(1, peerUuid)
+
+                    if (statement.step()) statement.getBlob(0) else null
+                }
+            }
 
         /** Records the channel to [peerUuid] in the shared group, due at [dueAt]. */
         suspend fun holdChannel(dueAt: Long?, pendingWelcome: ByteArray? = null) {

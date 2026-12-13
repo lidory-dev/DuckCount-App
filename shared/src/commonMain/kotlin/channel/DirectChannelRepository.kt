@@ -128,6 +128,24 @@ class DirectChannelRepository(
     }
 
     /**
+     * Whether a key-change alert is to hold back what [peerUuid] sends, their update having been
+     * refused in [mlsGroupId], see [message.DirectMessageSync]: only where the channel to them holds
+     * that group or may come to, see [DirectChannelDao.mayHold], the alert shown once it holds it.
+     * Any other group is one a deletion that failed left behind, a removal of theirs as a contact,
+     * say: [client] deletes it now, with an alert naming it, which nothing would ever show or settle.
+     * Under the peer's lock, which every change to the groups their channel names takes.
+     */
+    suspend fun keepAlertGroup(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray): Boolean =
+        withPeerLock(peerUuid = peerUuid) {
+            if (directChannelDao.mayHold(peerUuid = peerUuid, mlsGroupId = mlsGroupId)) return@withPeerLock true
+
+            directChannelDao.deleteKeyAlertIn(peerUuid = peerUuid, mlsGroupId = mlsGroupId)
+            client.deleteGroupQuietly(mlsGroupId = mlsGroupId)
+
+            false
+        }
+
+    /**
      * Whether this device has any reason to have heard of [peerUuid]: they are a contact,
      * or there is a channel row for them because the two have exchanged something before.
      * A contact request the user sent them is no such reason until they answer it: nothing

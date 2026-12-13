@@ -89,9 +89,12 @@ interface KeyAlertDao {
     /**
      * Whether the channel to [peerUuid] waits on a key-change alert, see [ChannelKeyAlertEntity]: one
      * naming a group the channel holds, its own or one of the two it keeps before it. One naming
-     * none of them, recorded as the peer was removed as a contact, say, holds nothing back: the
-     * channel sends nothing in that group any more. Nor is it shown, settled or announced, see
-     * [getChannelAlert] and [getUnannouncedChannelAlerts].
+     * none of them is neither shown, settled nor announced, see [getChannelAlert] and
+     * [getUnannouncedChannelAlerts]. Recorded as the peer was removed as a contact, say, it holds
+     * nothing back: the channel sends nothing in that group any more, and the update it names is
+     * settled unread once read again, see `message.DirectMessageSync`. Raised in the group of a
+     * contact request, which the channel may come to hold, it holds back only what the peer sends
+     * from that update on, until the channel holds that group and it counts.
      */
     @Query(
         """SELECT EXISTS (SELECT 1 FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid

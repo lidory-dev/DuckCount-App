@@ -62,9 +62,12 @@ class GroupKeyAlertEntity(
  * the channel is deleted and the peer blocked, see [IdentityConflictEntity]. It goes too once the
  * user confirms the peer's key through another alert naming them, and once the peer is no contact
  * any more, the channel's groups with it. A log-out takes it. One naming a group the channel no
- * longer holds, recorded as the peer was removed, say, holds nothing back, is neither shown nor
- * announced, and gives way to the next alert raised in a group the channel holds, see
- * `database.data.local.dao.KeyAlertDao`.
+ * longer holds, recorded as the peer was removed, say, holds nothing back, the update it names
+ * settled unread once read again, see `message.DirectMessageSync`, is neither shown nor announced,
+ * and gives way to the next alert raised in a group the channel holds, see
+ * `database.data.local.dao.KeyAlertDao`. One raised in the group of a contact request, which the
+ * channel may come to hold, holds back what the peer sends from that update on, and is shown once
+ * the channel holds that group.
  *
  * A plain class rather than a data class: its byte array would compare by identity.
  */

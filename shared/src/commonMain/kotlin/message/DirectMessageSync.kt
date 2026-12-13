@@ -72,7 +72,9 @@ import util.Result
  * them is a key-change alert, see [database.data.local.entity.ChannelKeyAlertEntity]: it and
  * everything after it from them stay on the server, unread, and the channel is not renewed, until
  * the user settles it, see [channel.ChannelKeyAlerts], or the channel drops the group it names, see
- * [KeyAlertDao.getAlertedPeerUuids].
+ * [KeyAlertDao.getAlertedPeerUuids]. Only in a group the channel holds, or may come to, that of a
+ * contact request: one refused in any other, which a deletion that failed left, is settled unread,
+ * nothing of it taken, and the group deleted, see [DirectChannelRepository.keepAlertGroup].
  *
  * A channel changes epochs, each member renewing their own leaf in it, see [ChannelLeafRenewal]:
  * a peer's update is read as the rest is, and the user's own are made here too, once what their
@@ -91,8 +93,9 @@ import util.Result
  * [claimReply] are those of [DirectChannelRepository], [replyIn] is
  * [DirectMessageSender.replyIn], and [resendUpdates] and [renewLeaves] are
  * [ChannelLeafRenewal.resendPending] and [ChannelLeafRenewal.renewDue], [alertedPeers] and
- * [recordKeyAlert] are [KeyAlertDao.getAlertedPeerUuids] and [KeyAlertDao.recordChannelAlert], or
- * what a test stands in for any of them.
+ * [recordKeyAlert] are [KeyAlertDao.getAlertedPeerUuids] and [KeyAlertDao.recordChannelAlert],
+ * [keepAlertGroup] is [DirectChannelRepository.keepAlertGroup], or what a test stands in for any of
+ * them.
  */
 class DirectMessageSync internal constructor(
     private val restoreContacts: suspend () -> EmptyResult<ContactSyncError>,
@@ -124,6 +127,11 @@ class DirectMessageSync internal constructor(
     ) -> ChannelUpdatePass = { _, _ -> ChannelUpdatePass() },
     private val alertedPeers: suspend () -> List<String> = { emptyList() },
     private val recordKeyAlert: suspend (alert: ChannelKeyAlertEntity) -> Boolean = { true },
+    private val keepAlertGroup: suspend (
+        client: MlsClient,
+        peerUuid: String,
+        mlsGroupId: ByteArray,
+    ) -> Boolean = { _, _, _ -> true },
 ) {
     internal constructor(
         directMessageApi: DirectMessageApi,
@@ -162,6 +170,7 @@ class DirectMessageSync internal constructor(
         renewLeaves = channelLeafRenewal::renewDue,
         alertedPeers = keyAlertDao::getAlertedPeerUuids,
         recordKeyAlert = keyAlertDao::recordChannelAlert,
+        keepAlertGroup = directChannelRepository::keepAlertGroup,
     )
 
     /**
@@ -321,7 +330,8 @@ class DirectMessageSync internal constructor(
      * and offered to nobody, see [ChannelMessageReading.Update].
      *
      * [Delivery.Settled] covers a message acted on, one no handler wanted and one that can
-     * never be read: none is worth keeping, so all are acknowledged. So is one from a blocked
+     * never be read, a peer's update refused in a group the channel neither holds nor may come to
+     * among them: none is worth keeping, so all are acknowledged. So is one from a blocked
      * sender, see [database.data.local.entity.IdentityConflictEntity], left unread: only a
      * log-out lifts the block, and the groups it could be read in go with it. And one from somebody
      * the user blocked, see [database.data.local.entity.BlockedUserEntity], whatever it says, which
@@ -396,9 +406,13 @@ class DirectMessageSync internal constructor(
 
             // Left on the server, and everything after it from them, until the user settles it: the
             // update reads once the user pins the key it holds, and is dropped with the channel
-            // once they block the peer instead, see channel.ChannelKeyAlerts.
+            // once they block the peer instead, see channel.ChannelKeyAlerts. Unless the channel
+            // neither holds its group nor may come to, where no alert would ever be shown: the
+            // group is deleted, and the update settled unread.
             is ChannelMessageReading.KeyChanged -> {
                 if (reading.peerUuid != message.senderUserUuid) return Delivery.Settled
+
+                if (!keepAlertGroup(client, reading.peerUuid, mlsGroupId)) return Delivery.Settled
 
                 recordKeyAlert(
                     ChannelKeyAlertEntity(

@@ -1,19 +1,30 @@
 package database.data.local.dao
 
+import database.data.local.entity.ContactRequestEntity
 import database.data.local.entity.DirectChannelEntity
+import database.data.local.entity.OutgoingContactRequestEntity
 import database.data.local.entity.PendingChannelUpdateEntity
 import database.withInMemoryDatabase
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val BOB = "22222222-2222-2222-2222-222222222222"
+private const val CAROL = "33333333-3333-3333-3333-333333333333"
 
 private val CHANNEL = byteArrayOf(1, 1)
 private val NEXT_CHANNEL = byteArrayOf(2, 2)
+private val PREVIOUS = byteArrayOf(3, 3)
+private val OLDER = byteArrayOf(4, 4)
+private val DROPPED = byteArrayOf(5, 5)
+private val REQUEST_FROM = byteArrayOf(6, 6)
+private val REQUEST_TO = byteArrayOf(7, 7)
+private val OTHERS = byteArrayOf(8, 8)
+private val OTHERS_TO = byteArrayOf(9, 9)
 
 /**
  * What the renewal of the user's leaf in a channel keeps of it, see `channel.ChannelLeafRenewal`, run
@@ -114,11 +125,68 @@ class DirectChannelDaoTest {
         }
     }
 
-    private fun channel(mlsGroupId: ByteArray, leafRenewalDueAt: Long? = null) = DirectChannelEntity(
+    /**
+     * A channel holds its own group and the two it keeps before it, and may come to hold the group of
+     * a request between the user and its peer, whichever sent it: no other group, nor those of
+     * somebody else's requests, nor one it dropped.
+     */
+    @Test
+    fun `a channel may hold its groups and those of requests with its peer alone`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            val dao = database.directChannelDao
+
+            dao.upsert(channel(mlsGroupId = CHANNEL, previous = PREVIOUS, older = OLDER))
+            database.contactRequestDao.insertNew(
+                listOf(
+                    request(uuid = "r1", senderUserUuid = BOB, mlsGroupId = REQUEST_FROM),
+                    request(uuid = "r2", senderUserUuid = CAROL, mlsGroupId = OTHERS),
+                ),
+            )
+            database.contactRequestDao.insertOutgoing(outgoing(recipientUserUuid = BOB, mlsGroupId = REQUEST_TO))
+            database.contactRequestDao.insertOutgoing(outgoing(recipientUserUuid = CAROL, mlsGroupId = OTHERS_TO))
+
+            for (held in listOf(CHANNEL, PREVIOUS, OLDER, REQUEST_FROM, REQUEST_TO)) {
+                assertTrue(dao.mayHold(peerUuid = BOB, mlsGroupId = held))
+            }
+
+            for (other in listOf(DROPPED, OTHERS, OTHERS_TO)) {
+                assertFalse(dao.mayHold(peerUuid = BOB, mlsGroupId = other))
+            }
+
+            assertFalse(dao.mayHold(peerUuid = CAROL, mlsGroupId = CHANNEL))
+
+            dao.clear(peerUuid = BOB)
+
+            assertFalse(dao.mayHold(peerUuid = BOB, mlsGroupId = CHANNEL))
+            assertTrue(dao.mayHold(peerUuid = BOB, mlsGroupId = REQUEST_TO))
+        }
+    }
+
+    private fun request(uuid: String, senderUserUuid: String, mlsGroupId: ByteArray) = ContactRequestEntity(
+        uuid = uuid,
+        senderUserUuid = senderUserUuid,
+        ciphertext = "",
+        createdAt = "2027-01-15T08:00:00.000Z",
+        mlsGroupId = mlsGroupId,
+        profileEncryptionKey = byteArrayOf(9),
+    )
+
+    private fun outgoing(recipientUserUuid: String, mlsGroupId: ByteArray) = OutgoingContactRequestEntity(
+        mlsGroupId = mlsGroupId,
+        recipientUserUuid = recipientUserUuid,
+        handedProfileKeyHash = "hash",
+    )
+
+    private fun channel(
+        mlsGroupId: ByteArray,
+        leafRenewalDueAt: Long? = null,
+        previous: ByteArray? = null,
+        older: ByteArray? = null,
+    ) = DirectChannelEntity(
         peerUuid = BOB,
         mlsGroupId = mlsGroupId,
-        previousMlsGroupId = null,
-        olderMlsGroupId = null,
+        previousMlsGroupId = previous,
+        olderMlsGroupId = older,
         pendingWelcome = null,
         pendingWelcomeSince = null,
         replyBudgetFullAt = null,

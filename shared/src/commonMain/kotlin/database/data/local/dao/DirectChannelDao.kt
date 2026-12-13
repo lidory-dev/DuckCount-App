@@ -160,7 +160,8 @@ interface DirectChannelDao {
      * transaction: the peer is no contact any more, and the alert names a group gone, which nothing
      * could settle. Left there, it would count for nothing, see [KeyAlertDao.hasChannelAlert], until
      * an alert raised in a later channel to them took its place, see
-     * [KeyAlertDao.recordChannelAlert], or a log-out.
+     * [KeyAlertDao.recordChannelAlert], its update was read again in a group a deletion that failed
+     * left, see [deleteKeyAlertIn], or a log-out.
      */
     @Transaction
     suspend fun forgetRemoved(peerUuid: String) {
@@ -170,4 +171,24 @@ interface DirectChannelDao {
 
     @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
     suspend fun deleteKeyAlert(peerUuid: String)
+
+    /** Deletes the key-change alert of the channel to [peerUuid] when it names [mlsGroupId]. */
+    @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid AND mlsGroupId = :mlsGroupId")
+    suspend fun deleteKeyAlertIn(peerUuid: String, mlsGroupId: ByteArray)
+
+    /**
+     * Whether the channel to [peerUuid] holds [mlsGroupId], its own group or one of the two it keeps
+     * before it, or may come to: the group of a request of theirs the user opened, which accepting it
+     * makes the channel, or of the user's to them, which their answer does, see
+     * `ContactRequestRepository`.
+     */
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM DirectChannelEntity
+            WHERE peerUuid = :peerUuid AND :mlsGroupId IN (mlsGroupId, previousMlsGroupId, olderMlsGroupId))
+        OR EXISTS (SELECT 1 FROM ContactRequestEntity WHERE senderUserUuid = :peerUuid AND mlsGroupId = :mlsGroupId)
+        OR EXISTS (
+            SELECT 1 FROM OutgoingContactRequestEntity WHERE recipientUserUuid = :peerUuid AND mlsGroupId = :mlsGroupId
+        )""",
+    )
+    suspend fun mayHold(peerUuid: String, mlsGroupId: ByteArray): Boolean
 }
