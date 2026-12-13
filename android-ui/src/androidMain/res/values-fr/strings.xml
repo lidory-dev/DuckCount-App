@@ -34,4 +34,22 @@
     <string name="password_leak_times">Le mot de passe que vous utilisez a été retrouvé %1$d fois dans des fuites de données. Des pirates peuvent déjà s’en servir pour accéder à vos comptes.</string>
     <string name="choose_new_password">Nous vous conseillons de générer un nouveau mot de passe aléatoire avec un gestionnaire de mots de passe.</string>
     <string name="change_password_everywhere">Si vous avez utilisé ce mot de passe sur un autre service, vous DEVEZ le changer immédiatement.</string>
+
+    <!-- Une alerte de changement de clé, KeyChangeVerification -->
+    <string name="key_change_unknown_member">ce membre</string>
+    <string name="key_change_title">Vérifier la clé de %1$s</string>
+    <string name="key_change_compare">Comparez ces chiffres avec ceux que le téléphone de %1$s affiche pour vous, en personne ou lors d’un appel de confiance.</string>
+    <string name="key_change_was_verified">Vous aviez vérifié la clé précédente de %1$s. À moins qu’il ou elle n’ait changé de téléphone ou de compte, quelqu’un s’est peut-être placé entre vous.</string>
+    <string name="key_change_applies_everywhere">Si les chiffres correspondent, cette clé remplace celle de %1$s partout sur ce téléphone\u00A0: tout autre groupe ou conversation qui garde l’ancienne vous le redemandera.</string>
+    <string name="key_change_digits_match">Les chiffres correspondent</string>
+    <string name="key_change_digits_differ">Les chiffres ne correspondent pas</string>
+    <string name="key_change_waiting">Votre téléphone a demandé les informations du groupe au téléphone d’un autre membre. Revérifiez dans un instant.</string>
+    <string name="key_change_check_again">Revérifier</string>
+    <string name="key_change_nothing_to_verify">Cette clé ne peut plus être rattachée au changement qui a déclenché l’alerte\u00A0: il n’y a rien à comparer. Votre téléphone garde la clé qu’il connaissait pour %1$s.</string>
+    <string name="key_change_safety_number_description">Numéro de sécurité\u00A0: %1$s</string>
+    <string name="key_change_error_no_internet">Pas de connexion, vérifiez votre réseau et réessayez</string>
+    <string name="key_change_error_server">Le serveur est injoignable, réessayez</string>
+    <string name="key_change_error_backup">Votre téléphone fait maintenant confiance à cette clé, mais votre sauvegarde n’a pas pu être mise à jour. Réessayez</string>
+    <string name="key_change_error_key_changed">La clé a encore changé. Comparez les nouveaux chiffres</string>
+    <string name="key_change_error_unknown">Une erreur est survenue, réessayez</string>
 </resources>

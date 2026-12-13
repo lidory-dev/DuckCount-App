@@ -38,6 +38,7 @@ import app.lidory.duckcount.android.ui.constant.Padding
 import component.BlockContactCard
 import component.BlockUserDialog
 import component.ContactDeletionDialog
+import component.ContactKeyChangeNotice
 import component.ContactVerificationCard
 import model.ContactVerification
 import org.koin.androidx.compose.koinViewModel
@@ -51,6 +52,7 @@ import app.lidory.duckcount.android.ui.R as androidUiR
 fun ContactDetailScreen(
     onBack: () -> Unit,
     navigateToContactVerification: () -> Unit,
+    navigateToKeyVerification: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     modifier: Modifier = Modifier,
@@ -58,6 +60,7 @@ fun ContactDetailScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val verification by viewModel.verification.collectAsStateWithLifecycle()
+    val hasKeyAlert by viewModel.hasKeyAlert.collectAsStateWithLifecycle()
     val isRemoved by viewModel.isRemoved.collectAsStateWithLifecycle()
 
     // Close once the contact is removed (see ContactDetailViewModel.isRemoved), and on resuming:
@@ -182,6 +185,15 @@ fun ContactDetailScreen(
                         )
                     }
                 } ?: Text(text = stringResource(R.string.unresolved_user))
+
+                if (hasKeyAlert) {
+                    Spacer(modifier = Modifier.height(Padding.extraLarge))
+
+                    ContactKeyChangeNotice(
+                        fullName = state.user?.fullName,
+                        onVerify = dropUnlessResumed { navigateToKeyVerification() },
+                    )
+                }
 
                 // Only a contact has an identity to check, and the entry waits until that is known.
                 val shownVerification = verification

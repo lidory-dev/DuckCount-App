@@ -4,6 +4,7 @@ import app.lidory.duckcount.groupList.viewmodel.CreateGroupViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupBalanceViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupDetailViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupHistoryViewModel
+import app.lidory.duckcount.groupList.viewmodel.GroupKeyVerificationViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupListViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupSettingsViewModel
 import app.lidory.duckcount.groupList.viewmodel.GroupSettleUpViewModel
@@ -25,4 +26,5 @@ val groupListModule = module {
     viewModelOf(::GroupSettingsViewModel)
     viewModelOf(::GroupHistoryViewModel)
     viewModelOf(::GroupSettleUpViewModel)
+    viewModelOf(::GroupKeyVerificationViewModel)
 }

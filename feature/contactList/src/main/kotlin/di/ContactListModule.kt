@@ -4,6 +4,7 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 import viewmodel.BlockedUserListViewModel
 import viewmodel.ContactDetailViewModel
+import viewmodel.ContactKeyVerificationViewModel
 import viewmodel.ContactListViewModel
 import viewmodel.ContactRequestListViewModel
 import viewmodel.ContactVerificationViewModel
@@ -16,4 +17,5 @@ val contactListModule = module {
     viewModelOf(::ContactRequestListViewModel)
     viewModelOf(::ContactVerificationViewModel)
     viewModelOf(::BlockedUserListViewModel)
+    viewModelOf(::ContactKeyVerificationViewModel)
 }

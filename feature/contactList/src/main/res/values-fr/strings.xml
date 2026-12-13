@@ -77,4 +77,13 @@
     <string name="contact_verification_error_timeout">Le serveur a mis trop de temps à répondre, réessayez</string>
     <string name="contact_verification_error_server_unreachable">Le serveur est injoignable, réessayez plus tard</string>
     <string name="contact_verification_error_unknown">Le numéro de sécurité n’a pas pu être affiché</string>
+
+    <!-- Une alerte de changement de clé dans la conversation avec un contact, ContactDetailScreen et ContactKeyVerificationScreen -->
+    <string name="contact_key_change_notice">La clé de %1$s a changé dans votre conversation. Rien de ce que cette personne envoie n’est lu tant que vous ne l’avez pas vérifiée.</string>
+    <string name="contact_key_change_notice_unknown">La clé de cette personne a changé dans votre conversation. Rien de ce qu’elle envoie n’est lu tant que vous ne l’avez pas vérifiée.</string>
+    <string name="contact_key_change_verify">Vérifier</string>
+    <string name="contact_key_change_screen_title">Changement de clé</string>
+    <string name="contact_key_change_explanation">Le téléphone de %1$s a utilisé dans votre conversation une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne.</string>
+    <string name="contact_key_change_block">Bloquer %1$s</string>
+    <string name="contact_key_change_block_confirmation">Votre conversation avec %1$s sera supprimée, et cette personne sera bloquée sur ce téléphone. Votre téléphone garde la clé qu’il connaissait pour elle.</string>
 </resources>

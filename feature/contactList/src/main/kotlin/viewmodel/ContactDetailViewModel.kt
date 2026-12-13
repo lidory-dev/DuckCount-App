@@ -1,6 +1,7 @@
 package viewmodel
 
 import ContactCallBacks
+import ContactKeyAlertCallBacks
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +27,7 @@ import model.messageRes
 class ContactDetailViewModel(
     private val userUuid: String,
     val contactCallBacks: ContactCallBacks,
+    contactKeyAlertCallBacks: ContactKeyAlertCallBacks,
 ) : ViewModel() {
 
     // True once the contact is removed, or blocked, which removes them, and leaves the screen
@@ -51,6 +53,15 @@ class ContactDetailViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = ContactDetailState(),
     )
+
+    /** Whether the conversation with them has a key-change alert, see [ContactKeyAlertCallBacks]. */
+    val hasKeyAlert: StateFlow<Boolean> =
+        contactKeyAlertCallBacks.hasKeyAlert(userUuid = userUuid)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = false,
+            )
 
     /** Where the user stands with checking the contact's identity, null until known. */
     val verification: StateFlow<ContactVerification?> =

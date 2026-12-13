@@ -133,4 +133,14 @@
     </plurals>
     <string name="no_contacts_to_pick">Aucun contact à ajouter pour le moment. Ajoutez-en depuis l’onglet Contacts.</string>
     <string name="all_contacts_already_members">Tous les contacts pouvant être ajoutés font déjà partie de ce groupe</string>
+
+    <!-- Une alerte de changement de clé, GroupDetailScreen et GroupKeyVerificationScreen -->
+    <string name="key_change_notice">La clé de %1$s a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée.</string>
+    <string name="key_change_notice_unknown">La clé d’un membre a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée.</string>
+    <string name="key_change_verify">Vérifier</string>
+    <string name="key_change_screen_title">Changement de clé</string>
+    <string name="key_change_group_explanation">Un changement dans ce groupe donne à %1$s une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne.</string>
+    <string name="key_change_remove">Retirer %1$s</string>
+    <string name="key_change_remove_confirmation">%1$s sera retiré·e du groupe, et votre téléphone garde la clé qu’il connaissait pour cette personne.</string>
+    <string name="key_change_leave_confirmation">Vous quitterez le groupe, et votre téléphone garde la clé qu’il connaissait pour %1$s. Seule la personne qui a créé le groupe peut vous y rajouter.</string>
 </resources>

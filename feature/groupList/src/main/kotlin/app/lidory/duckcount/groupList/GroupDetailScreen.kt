@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lidory.duckcount.android.ui.constant.Padding
 import app.lidory.duckcount.groupList.component.GroupActionDropDownMenu
 import app.lidory.duckcount.groupList.component.GroupPager
+import app.lidory.duckcount.groupList.component.KeyChangeNotice
 import app.lidory.duckcount.groupList.component.LeftGroupNotice
 import app.lidory.duckcount.groupList.component.UnreadableExpensesNotice
 import app.lidory.duckcount.groupList.tab.BalanceTab
@@ -46,6 +47,7 @@ fun GroupDetailScreen(
     onBack: () -> Unit,
     navigateToCreateGroupExpense: () -> Unit,
     navigateToGroupSettings: () -> Unit,
+    navigateToKeyVerification: () -> Unit,
     expenseListContent: @Composable () -> Unit,
     balanceContent: @Composable () -> Unit,
     settleUpContent: @Composable () -> Unit,
@@ -110,8 +112,9 @@ fun GroupDetailScreen(
         },
         floatingActionButton = {
             AnimatedVisibility(
-                // No expense added to a group the user is no longer in, which stays read-only.
-                visible = pagerState.currentPage == 0 && state.groupWithMembers?.isLeft == false,
+                // No expense added to a group the user is no longer in, which stays read-only, nor
+                // to one whose key-change alert they have yet to settle.
+                visible = pagerState.currentPage == 0 && state.groupWithMembers?.isLeft == false && state.keyAlert == null,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
@@ -134,6 +137,14 @@ fun GroupDetailScreen(
                 LeftGroupNotice(
                     isDeleted = group.isDeleted,
                     modifier = Modifier.padding(horizontal = Padding.medium, vertical = Padding.small),
+                )
+            }
+
+            state.keyAlert?.let { keyAlert ->
+                KeyChangeNotice(
+                    modifier = Modifier.padding(horizontal = Padding.medium, vertical = Padding.small),
+                    memberName = keyAlert.memberName,
+                    onVerify = navigateToKeyVerification,
                 )
             }
 

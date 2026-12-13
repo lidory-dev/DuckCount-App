@@ -13,6 +13,7 @@ import app.lidory.duckcount.groupList.model.GroupEditError
 import app.lidory.duckcount.groupList.model.GroupHistory
 import app.lidory.duckcount.groupList.model.GroupMember
 import app.lidory.duckcount.groupList.model.GroupWithMembers
+import app.lidory.duckcount.groupList.model.KeyAlert
 import app.lidory.duckcount.groupList.model.User
 import app.lidory.duckcount.networking.NetworkConnectivity
 import app.lidory.duckcount.push.ContactNotifier
@@ -29,6 +30,7 @@ import expense.GroupExpenseUpdates
 import group.GroupCreator
 import group.GroupEditor
 import group.GroupExpenseSync
+import group.GroupKeyAlerts
 import group.GroupSync
 import group.GroupSyncError
 import kotlinx.coroutines.CancellationException
@@ -55,6 +57,7 @@ class GroupListCallBacksImpl(
     private val contactArrivals: ContactArrivals,
     private val contactNotifier: ContactNotifier,
     private val networkConnectivity: NetworkConnectivity,
+    private val groupKeyAlerts: GroupKeyAlerts,
 ) : GroupListCallBacks {
 
     override val maxTitleLength: Int = MAX_TITLE_LENGTH
@@ -237,6 +240,11 @@ class GroupListCallBacksImpl(
 
     override fun getUnreadableExpenseCount(uuid: String): Flow<Int> =
         expenseRepository.getUnreadableGroupExpenseCount(groupUuid = uuid)
+
+    override fun getKeyAlert(uuid: String): Flow<KeyAlert?> =
+        groupKeyAlerts.observe(groupUuid = uuid).map { alert ->
+            alert?.let { KeyAlert(memberName = it.memberName, isCreator = it.isCreator) }
+        }
 
     override fun groupsSeen() = groupNotifier.clearGroups()
 }

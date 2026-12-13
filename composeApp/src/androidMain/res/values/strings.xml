@@ -69,6 +69,12 @@
     <string name="push_group_deleted_text">%1$s deleted the group “%2$s”</string>
     <string name="push_group_deleted_text_unknown">Someone deleted the group “%1$s”</string>
     <string name="push_group_deleted_text_locked">Someone deleted a group</string>
+    <string name="push_key_change_title">Key changed</string>
+    <string name="push_key_change_text">%1$s’s key changed in “%2$s”. Verify it before adding anything</string>
+    <string name="push_key_change_text_unknown">A member’s key changed in “%1$s”. Verify it before adding anything</string>
+    <string name="push_key_change_text_contact">%1$s’s key changed in your conversation. Verify it from their contact page</string>
+    <string name="push_key_change_text_contact_unknown">A contact’s key changed in your conversation. Verify it from their contact page</string>
+    <string name="push_key_change_text_locked">Someone’s key changed. Open the app to verify it</string>
     <string name="push_group_expense_added_title">New group expense</string>
     <string name="push_group_expense_added_text_locked">Someone added an expense in one of your groups</string>
     <string name="push_group_expense_changed_title">Group expense updated</string>

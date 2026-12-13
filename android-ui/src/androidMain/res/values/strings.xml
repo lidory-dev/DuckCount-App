@@ -34,4 +34,22 @@
     <string name="password_leak_times">The password you are using has been leaked on the web %1$d times and hackers can already use it to get into your accounts.</string>
     <string name="choose_new_password">Please consider generating a brand new random password using a password manager.</string>
     <string name="change_password_everywhere">If you used this password on any other service, you MUST update it immediately.</string>
+
+    <!-- A key-change alert, KeyChangeVerification -->
+    <string name="key_change_unknown_member">this member</string>
+    <string name="key_change_title">Verify %1$s’s key</string>
+    <string name="key_change_compare">Compare these digits with the ones %1$s’s phone shows for you, in person or on a call you trust.</string>
+    <string name="key_change_was_verified">You had verified %1$s’s previous key. Unless they replaced their phone or their account, someone may be standing between you.</string>
+    <string name="key_change_applies_everywhere">If the digits match, this key replaces %1$s’s key everywhere on this phone: any other group or conversation still holding the old one will ask you again.</string>
+    <string name="key_change_digits_match">The digits match</string>
+    <string name="key_change_digits_differ">The digits don’t match</string>
+    <string name="key_change_waiting">Your phone asked another member’s phone for the group’s details. Check again in a moment.</string>
+    <string name="key_change_check_again">Check again</string>
+    <string name="key_change_nothing_to_verify">This key can no longer be tied to the change that raised the alert, so there’s nothing to compare. Your phone keeps trusting the key it had for %1$s.</string>
+    <string name="key_change_safety_number_description">Safety number: %1$s</string>
+    <string name="key_change_error_no_internet">No connection, check your network and try again</string>
+    <string name="key_change_error_server">The server couldn’t be reached, please try again</string>
+    <string name="key_change_error_backup">Your phone now trusts this key, but your backup couldn’t be updated. Please try again</string>
+    <string name="key_change_error_key_changed">The key changed again. Compare the new digits</string>
+    <string name="key_change_error_unknown">Something went wrong, please try again</string>
 </resources>

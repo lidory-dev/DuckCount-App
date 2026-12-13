@@ -16,6 +16,7 @@ import expense.OneTimeExpenseSync
 import group.GroupExpenseSync
 import group.GroupSync
 import group.GroupSyncError
+import group.KeyChangeAnnouncements
 import kotlinx.coroutines.CancellationException
 import networking.UpdateRequirement
 import org.koin.core.component.KoinComponent
@@ -57,6 +58,8 @@ class PushSyncWorker(
     private val groupSync: GroupSync by inject()
 
     private val groupNotifier: GroupNotifier by inject()
+
+    private val keyChangeAnnouncements: KeyChangeAnnouncements by inject()
 
     private val groupExpenseSync: GroupExpenseSync by inject()
 
@@ -148,6 +151,7 @@ class PushSyncWorker(
         groupNotifier.notify(arrivals = groups.joined)
         groupNotifier.notifyRemovals(removals = groups.removed)
         groupNotifier.notifyDeletions(deletions = groups.deleted)
+        groupNotifier.notifyKeyChanges(announcements = keyChangeAnnouncements.takeUnannounced())
 
         expenseNotifier.notify(arrivals = expenseArrivals.since(snapshot = expensesBefore))
         expenseNotifier.notifyChanges(changes = expenseChanges.since(snapshot = shownBefore))

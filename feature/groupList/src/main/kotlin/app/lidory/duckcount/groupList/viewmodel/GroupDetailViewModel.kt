@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.lidory.duckcount.groupList.callBacks.GroupListCallBacks
 import app.lidory.duckcount.groupList.model.GroupWithMembers
+import app.lidory.duckcount.groupList.model.KeyAlert
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,10 @@ class GroupDetailViewModel(
                 it.copy(unreadableExpenseCount = count)
             }
         }.launchIn(viewModelScope)
+
+        groupListCallBacks.getKeyAlert(uuid = groupUuid).onEach { keyAlert ->
+            _state.update { it.copy(keyAlert = keyAlert) }
+        }.launchIn(viewModelScope)
     }
 
     val state: StateFlow<GroupState> = _state.onStart {
@@ -57,4 +62,7 @@ data class GroupState(
      * leave out, see [GroupListCallBacks.getUnreadableExpenseCount].
      */
     val unreadableExpenseCount: Int = 0,
+
+    /** The group's key-change alert, see [GroupListCallBacks.getKeyAlert], which nothing is added to the group before. */
+    val keyAlert: KeyAlert? = null,
 )

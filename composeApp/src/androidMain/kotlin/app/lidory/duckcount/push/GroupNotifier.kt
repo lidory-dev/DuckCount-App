@@ -15,6 +15,7 @@ import app.lidory.duckcount.R
 import group.GroupArrival
 import group.GroupDeletion
 import group.GroupRemoval
+import group.KeyChangeAnnouncement
 
 /**
  * The channel the user sees, and can turn off on its own.
@@ -35,10 +36,15 @@ private const val GROUP_TAG = "group"
 private const val UNNAMED_GROUP_REQUEST_CODE = 7
 private const val UNNAMED_GROUP_REMOVAL_REQUEST_CODE = 8
 private const val UNNAMED_GROUP_DELETION_REQUEST_CODE = 9
+private const val UNNAMED_KEY_CHANGE_REQUEST_CODE = 10
+
+/** What a key-change alert in a conversation is posted under, one per peer, apart from the groups'. */
+private const val KEY_CHANGE_TAG = "keyChange"
 
 /**
  * Tells the user about the groups a contact added them to, those they were removed from, and those
- * their owner deleted, one notification per group.
+ * their owner deleted, one notification per group, and about the key-change alerts of their groups
+ * and conversations, see [notifyKeyChanges].
  *
  * What a push carries is a signal with no content, so everything said here comes from what the
  * group sync read and decrypted for itself: who wrote the Welcome, or the Commit removing the
@@ -126,6 +132,70 @@ class GroupNotifier(
     }
 
     /**
+     * Puts one notification up per key-change alert recorded since the last ones went up, see
+     * [KeyChangeAnnouncement]: in a group, which it opens, where nothing can be added until the user
+     * verified the member's key, or in the conversation with a contact. The lock-screen form names
+     * nobody and no group.
+     */
+    fun notifyKeyChanges(announcements: List<KeyChangeAnnouncement>) {
+        val publicVersion by lazy {
+            namelessNotification(
+                title = R.string.push_key_change_title,
+                text = R.string.push_key_change_text_locked,
+                requestCode = UNNAMED_KEY_CHANGE_REQUEST_CODE,
+            )
+        }
+
+        for (announcement in announcements) {
+            val groupUuid = announcement.groupUuid
+            val memberName = announcement.memberName
+
+            val text = when {
+                groupUuid == null && memberName != null -> context.getString(R.string.push_key_change_text_contact, memberName)
+                groupUuid == null -> context.getString(R.string.push_key_change_text_contact_unknown)
+                memberName != null -> context.getString(R.string.push_key_change_text, memberName, announcement.groupTitle)
+                else -> context.getString(R.string.push_key_change_text_unknown, announcement.groupTitle)
+            }
+
+            if (groupUuid != null) {
+                post(groupUuid = groupUuid, title = R.string.push_key_change_title, text = text, publicVersion = publicVersion)
+            } else {
+                postKeyChange(peerUuid = announcement.memberUuid, text = text, publicVersion = publicVersion)
+            }
+        }
+    }
+
+    /**
+     * Puts up the notification about the key-change alert in the conversation with [peerUuid], which
+     * opens the app where it always opens, their contact page a tab away.
+     */
+    private fun postKeyChange(peerUuid: String, text: String, publicVersion: Notification) {
+        context.createNotificationChannel(
+            id = GROUPS_CHANNEL,
+            name = R.string.push_channel_groups_name,
+            description = R.string.push_channel_groups_description,
+            importance = NotificationManager.IMPORTANCE_DEFAULT,
+        )
+
+        val notification = NotificationCompat.Builder(context, GROUPS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.push_key_change_title))
+            .setContentText(text)
+            .setContentIntent(appIntent(requestCode = peerUuid.hashCode()))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setAutoCancel(true)
+            .build()
+
+        val id = peerUuid.hashCode()
+
+        if (context.postIfPermitted(tag = KEY_CHANGE_TAG, id = id, notification = notification)) {
+            posted.record(tag = KEY_CHANGE_TAG, id = id)
+        }
+    }
+
+    /**
      * Takes down every notification about a group the user was added to, removed from, or found deleted.
      *
      * For the group list, once it is on screen: the groups are there to read, and anything these
@@ -190,6 +260,20 @@ class GroupNotifier(
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .build()
+
+    /** Opens the app where it always opens. */
+    private fun appIntent(requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
     /**
      * Opens the app on the group list, which also takes down whatever other group the user was

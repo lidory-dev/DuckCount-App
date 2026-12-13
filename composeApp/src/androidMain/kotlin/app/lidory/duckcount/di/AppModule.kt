@@ -3,12 +3,14 @@ package app.lidory.duckcount.di
 import AuthenticationCallBacks
 import account.di.accountModule
 import ContactCallBacks
+import ContactKeyAlertCallBacks
 import app.lidory.duckcount.AppViewModel
 import app.lidory.duckcount.authentication.AccountRegistration
 import app.lidory.duckcount.authentication.AuthenticationCallBacksImpl
 import app.lidory.duckcount.authentication.DeviceAttester
 import app.lidory.duckcount.authentication.KeystoreDeviceAttester
 import app.lidory.duckcount.contactList.ContactCallBacksImp
+import app.lidory.duckcount.contactList.ContactKeyAlertCallBacksImpl
 import app.lidory.duckcount.expenseList.CreateExpenseCallBacksImpl
 import app.lidory.duckcount.expenseList.ExpenseDetailCallBacksImpl
 import app.lidory.duckcount.expenseList.ExpenseHistoryCallBacksImpl
@@ -19,10 +21,12 @@ import app.lidory.duckcount.expenseList.callBacks.ExpenseHistoryCallBacks
 import app.lidory.duckcount.expenseList.callBacks.ExpenseListCallBacks
 import app.lidory.duckcount.expenseList.di.expenseListModule
 import app.lidory.duckcount.groupList.GroupBalanceCallBacksImpl
+import app.lidory.duckcount.groupList.GroupKeyAlertCallBacksImpl
 import app.lidory.duckcount.groupList.GroupListCallBacksImpl
 import app.lidory.duckcount.groupList.GroupSettingsCallBacksImpl
 import app.lidory.duckcount.groupList.GroupSettleUpCallBacksImpl
 import app.lidory.duckcount.groupList.callBacks.GroupBalanceCallBacks
+import app.lidory.duckcount.groupList.callBacks.GroupKeyAlertCallBacks
 import app.lidory.duckcount.groupList.callBacks.GroupListCallBacks
 import app.lidory.duckcount.groupList.callBacks.GroupSettingsCallBacks
 import app.lidory.duckcount.groupList.callBacks.GroupSettleUpCallBacks
@@ -81,6 +85,7 @@ val appViewModelModule = module {
 
 val contactCallBacks = module {
     singleOf(::ContactCallBacksImp).bind<ContactCallBacks>()
+    singleOf(::ContactKeyAlertCallBacksImpl).bind<ContactKeyAlertCallBacks>()
 }
 
 /** The Android half of push, which the shared layer only knows as an interface. */
@@ -95,6 +100,7 @@ val pushPlatformModule = module {
 }
 val groupCallBacks = module {
     singleOf(::GroupListCallBacksImpl).bind<GroupListCallBacks>()
+    singleOf(::GroupKeyAlertCallBacksImpl).bind<GroupKeyAlertCallBacks>()
     singleOf(::GroupBalanceCallBacksImpl).bind<GroupBalanceCallBacks>()
     singleOf(::GroupSettingsCallBacksImpl).bind<GroupSettingsCallBacks>()
     singleOf(::GroupSettleUpCallBacksImpl).bind<GroupSettleUpCallBacks>()

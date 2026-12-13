@@ -4,6 +4,7 @@ import AuthenticationFlow
 import ContactDetailScreen
 import BlockedUserListScreen
 import ContactRequestListScreen
+import ContactKeyVerificationScreen
 import ContactVerificationScreen
 import NewContactScreen
 import PendingProfile
@@ -38,9 +39,11 @@ import app.lidory.duckcount.groupList.CreateOrEditGroupScreen
 import app.lidory.duckcount.groupList.GroupBalanceScreen
 import app.lidory.duckcount.groupList.GroupDetailScreen
 import app.lidory.duckcount.groupList.GroupHistoryScreen
+import app.lidory.duckcount.groupList.GroupKeyVerificationScreen
 import app.lidory.duckcount.groupList.GroupSettingsScreen
 import app.lidory.duckcount.groupList.GroupSettleUpScreen
 import app.lidory.duckcount.navigation.key.ContactDetailScreenKey
+import app.lidory.duckcount.navigation.key.ContactKeyVerificationScreenKey
 import app.lidory.duckcount.navigation.key.BlockedUserListScreenKey
 import app.lidory.duckcount.navigation.key.ContactRequestListScreenKey
 import app.lidory.duckcount.navigation.key.ContactVerificationScreenKey
@@ -52,6 +55,7 @@ import app.lidory.duckcount.navigation.key.ExpenseHistoryDetailScreenKey
 import app.lidory.duckcount.navigation.key.ExpenseHistoryScreenKey
 import app.lidory.duckcount.navigation.key.GroupDetailScreenKey
 import app.lidory.duckcount.navigation.key.GroupHistoryScreenKey
+import app.lidory.duckcount.navigation.key.GroupKeyVerificationScreenKey
 import app.lidory.duckcount.navigation.key.GroupSettingsScreenKey
 import app.lidory.duckcount.navigation.key.NewContactScreenKey
 import app.lidory.duckcount.settings.SettingsFlow
@@ -234,8 +238,24 @@ fun NavigationRoot(
                                 navigateToContactVerification = {
                                     backStack.add(ContactVerificationScreenKey(userUuid = key.userUuid))
                                 },
+                                navigateToKeyVerification = {
+                                    backStack.add(ContactKeyVerificationScreenKey(userUuid = key.userUuid))
+                                },
                                 animatedVisibilityScope = LocalNavAnimatedContentScope.current,
                                 sharedTransitionScope = this@SharedTransitionLayout,
+                            )
+                        }
+                    }
+
+                    is ContactKeyVerificationScreenKey -> {
+                        NavEntry(
+                            key = key,
+                        ) {
+                            ContactKeyVerificationScreen(
+                                viewModel = koinViewModel {
+                                    parametersOf(key.userUuid)
+                                },
+                                onBack = dropUnlessResumed { backStack.removeIf { it is ContactKeyVerificationScreenKey } },
                             )
                         }
                     }
@@ -344,6 +364,9 @@ fun NavigationRoot(
                                 navigateToGroupSettings = {
                                     backStack.add(GroupSettingsScreenKey(key.groupUuid))
                                 },
+                                navigateToKeyVerification = {
+                                    backStack.add(GroupKeyVerificationScreenKey(key.groupUuid))
+                                },
                                 expenseListContent = {
                                     ExpenseListScreen(
                                         onExpenseClicked = { expenseUuid, groupUuid ->
@@ -399,6 +422,19 @@ fun NavigationRoot(
                                 },
                                 animatedVisibilityScope = LocalNavAnimatedContentScope.current,
                                 sharedTransitionScope = this@SharedTransitionLayout,
+                            )
+                        }
+                    }
+
+                    is GroupKeyVerificationScreenKey -> {
+                        NavEntry(
+                            key = key,
+                        ) {
+                            GroupKeyVerificationScreen(
+                                viewModel = koinViewModel {
+                                    parametersOf(key.groupUuid)
+                                },
+                                onBack = dropUnlessResumed { backStack.removeIf { it is GroupKeyVerificationScreenKey } },
                             )
                         }
                     }

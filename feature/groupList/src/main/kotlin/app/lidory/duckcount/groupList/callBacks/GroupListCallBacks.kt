@@ -7,8 +7,10 @@ import app.lidory.duckcount.groupList.model.GroupEditError
 import app.lidory.duckcount.groupList.model.GroupHistory
 import app.lidory.duckcount.groupList.model.GroupMember
 import app.lidory.duckcount.groupList.model.GroupWithMembers
+import app.lidory.duckcount.groupList.model.KeyAlert
 import app.lidory.duckcount.groupList.model.User
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface GroupListCallBacks {
 
@@ -113,6 +115,12 @@ interface GroupListCallBacks {
      * its list nor its balances, which the group's screen tells the user.
      */
     fun getUnreadableExpenseCount(uuid: String): Flow<Int>
+
+    /**
+     * Emits the key-change alert of the group [uuid], or null while it has none, see [KeyAlert]: the
+     * group's screen tells the user, who settles it from the screen [GroupKeyAlertCallBacks] serves.
+     */
+    fun getKeyAlert(uuid: String): Flow<KeyAlert?> = flowOf(null)
 
     /**
      * Called when the group list is in front of the user.
