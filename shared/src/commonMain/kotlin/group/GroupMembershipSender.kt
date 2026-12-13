@@ -96,6 +96,10 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  * nothing, until the listing shows the group still in the epoch it was built in, see
  * [settleUnreleased]. The group is held back that long at most, never for a `Retry-After`.
  *
+ * Once the server took the owner's replacement of a Commit, the next sync is booked at once: the
+ * server may list a generation for the group to climb back to, see [GroupDto.catchUpEpoch], which
+ * the pass that made the replacement read its listing too early to see.
+ *
  * Every step can be cut short, the process killed, and taken up again by the next sync from where
  * it stopped: a Commit still pending is sent again, the server answering `409` for one it took; one
  * no longer pending, the change outliving it, was applied if the group is past the epoch it was
@@ -256,12 +260,17 @@ class GroupMembershipSender internal constructor(
         unreleased -= change.groupUuid
 
         when (answer) {
-            GroupMembershipAnswer.Made, GroupMembershipAnswer.AlreadyMade ->
-                if (change is PendingMembershipChange.Rejoin) {
-                    rejoined(group = group, client = client)
-                } else {
+            GroupMembershipAnswer.Made, GroupMembershipAnswer.AlreadyMade -> when (change) {
+                is PendingMembershipChange.Rejoin -> rejoined(group = group, client = client)
+
+                is PendingMembershipChange.Replacement -> {
                     taken(group = group, client = client)
+
+                    resendScheduler.resendAfter(seconds = 0)
                 }
+
+                else -> taken(group = group, client = client)
+            }
 
             is GroupMembershipAnswer.DeletedMembers -> {
                 refused(change = change, group = group, client = client)

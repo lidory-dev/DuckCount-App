@@ -199,7 +199,9 @@ class GroupSyncPass(
  *    the user's leaf is renewed in every group in step with the server where it is due, see
  *    [renewLeaves]: a week after their last Commit there, give or take, once no member waits for
  *    a GroupInfo of the epoch it is in, and at once once they joined it from their last-resort key
- *    package, in this very pass.
+ *    package, in this very pass. A group the user owns that their replacement of a Commit took
+ *    back to fewer generations than it had reached climbs back there, update after update, see
+ *    [GroupDto.catchUpEpoch].
  * 9. Once every group is caught up, the key to the user's own profile is posted into each owed
  *    it: each they joined, or rejoined, or whose creator seated somebody, since they last posted it
  *    there, see [takeProfileKeys], and each once their key rotates, see [GroupProfileKeyDelivery].
@@ -481,6 +483,13 @@ class GroupSync internal constructor(
         now = ::nowEpochMilliseconds,
         resendScheduler = resendScheduler,
     )
+
+    /**
+     * Until when the catch-up of a group waits, by group UUID, see [catchUp]: an update of it that
+     * the server's limit, the server or the library pushed back. In this process alone, under
+     * [withGroupsLock]: one started anew tries once more, and is held back again.
+     */
+    private val catchUpHeldUntil = mutableMapOf<String, Long>()
 
     /**
      * Runs every step, see [GroupSync], and says which groups it joined and left, and what failed
@@ -1060,7 +1069,12 @@ class GroupSync internal constructor(
      * refused there, as the server says, and whoever departed, see [GroupDto.departed], or nobody,
      * which every member's device takes from it. Only the creator's: any other member's would be
      * refused for removing members who did not depart. Any other member's device records the group as waiting for its owner, see
-     * [GroupEntity.isAwaitingOwner], which clears once it is in step again.
+     * [GroupEntity.isAwaitingOwner], which clears once it is in step again. The server then stands
+     * one epoch past the one replaced, however many Commits it reverted, and lists the generation
+     * it had reached, should that be higher, see [GroupDto.catchUpEpoch]: a member whose device
+     * applied any of those Commits rejoins only from a GroupInfo of the highest epoch it applied, so
+     * this device climbs back there with updates of the user's leaf, see [renewLeaves], from the
+     * next sync, booked at once, see [GroupMembershipSender].
      *
      * Says whether this device is still behind the server, whether the replacement is settled, and
      * what kept it from being made, see [Standing]. Settled once saved, to be sent until the server
@@ -2603,6 +2617,10 @@ class GroupSync internal constructor(
      * [GroupRejoiner.publishUnderGroupsLock]: but for a leaf still holding the key of the user's
      * last-resort key package, see [GroupEntity.isLeafFromLastResort], which waits on nobody.
      *
+     * In a group the user owns whose listing names a generation to climb back to, see
+     * [GroupDto.catchUpEpoch], updates go one after the other until the group is there, whenever
+     * the user's leaf is due and whoever asked for a GroupInfo, see [catchUp].
+     *
      * Refused for its epoch, another member's Commit having taken it first, the group is read, see
      * [drain], and the update made once more over that Commit if the group is still in step: once
      * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, or over the
@@ -2636,6 +2654,12 @@ class GroupSync internal constructor(
             val dueAt = group.leafRenewalDueAt
 
             val renewal = when {
+                listing != null && isCatchingUp(group = group, listing = listing, selfUuid = selfUuid, now = now) -> {
+                    if (!isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind)) continue
+
+                    catchUp(group = group, listing = listing, selfUuid = selfUuid, removed = removed, behind = behind)
+                }
+
                 dueAt == null -> {
                     setLeafRenewalDue(group.uuid, firstLeafRenewalAfter(now = now))
 
@@ -2654,7 +2678,7 @@ class GroupSync internal constructor(
             when (renewal) {
                 LeafRenewal.Made, LeafRenewal.Skipped -> Unit
 
-                LeafRenewal.Held -> break
+                is LeafRenewal.Held -> break
 
                 LeafRenewal.Unreleased -> {
                     deferRenewals(until = now() + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds)
@@ -2674,6 +2698,71 @@ class GroupSync internal constructor(
             ?.let { soonest -> resendScheduler.resendAfter(seconds = (soonest - now + 999) / 1000) }
 
         return failure
+    }
+
+    /**
+     * Whether [group], which the server lists as [listing], is one the user, [selfUuid], owns and
+     * whose generation is below the one it is to climb back to, see [GroupDto.catchUpEpoch], seen at
+     * [now], unless an update of the catch-up was pushed back in this process, see
+     * [catchUpHeldUntil].
+     */
+    private fun isCatchingUp(group: GroupEntity, listing: GroupDto, selfUuid: String, now: Long): Boolean {
+        val catchUpEpoch = listing.catchUpEpoch ?: return false
+
+        return group.ownerUuid == selfUuid &&
+            listing.keyGeneration < catchUpEpoch &&
+            now >= (catchUpHeldUntil[group.uuid] ?: Long.MIN_VALUE)
+    }
+
+    /**
+     * Brings [group], which the user owns and which the server lists as [listing], in step with it,
+     * back to the generation it is to climb back to, see [GroupDto.catchUpEpoch], with updates of
+     * the user's leaf one after the other, see [renew], until it is there, or until the first that
+     * is not taken, which it returns, noting in [removed] and [behind] what reading the group came
+     * to, see [drain], and [MAX_CATCH_UP_UPDATES] at most.
+     *
+     * Members whose devices took the Commits the owner's replacement reverted rejoin only from a
+     * GroupInfo of that generation or a later one, and only a device in the group can take it
+     * there: the owner's, as a rule, every other member's device having had to leave it. So the
+     * updates wait on nothing: neither on when the user's leaf is due, nor on whoever asked for a
+     * GroupInfo, which is what they wait for. Once one was made, the next sync is booked at once, for
+     * the rest, and for the GroupInfo of the generation reached, which this pass, whose listing is
+     * older, does not publish, see [GroupRejoiner.publishUnderGroupsLock].
+     *
+     * One pushed back, over the server's limit, or refused by it or by the library, see
+     * [LeafRenewal.isDeferred], holds the catch-up of the group back as long, see [catchUpHeldUntil].
+     */
+    private suspend fun catchUp(
+        group: GroupEntity,
+        listing: GroupDto,
+        selfUuid: String,
+        removed: MutableList<GroupRemoval>,
+        behind: MutableSet<String>,
+    ): LeafRenewal {
+        val catchUpEpoch = checkNotNull(listing.catchUpEpoch)
+
+        var held = group
+        var made = 0
+        var renewal: LeafRenewal = LeafRenewal.Made
+
+        while (made < MAX_CATCH_UP_UPDATES && held.keyGeneration < catchUpEpoch) {
+            renewal = renew(group = held, listing = listing, selfUuid = selfUuid, removed = removed, behind = behind)
+
+            if (renewal != LeafRenewal.Made) break
+
+            made += 1
+
+            held = storedGroups().firstOrNull { it.uuid == group.uuid } ?: break
+        }
+
+        if (renewal.isDeferred) {
+            storedGroups().firstOrNull { it.uuid == group.uuid }?.leafRenewalDueAt
+                ?.let { catchUpHeldUntil[group.uuid] = it }
+        }
+
+        if (made > 0) resendScheduler.resendAfter(seconds = 0)
+
+        return renewal
     }
 
     /**
@@ -2750,7 +2839,7 @@ class GroupSync internal constructor(
                 )
             }
 
-            if (drained != null) return LeafRenewal.Failed(failure = drained)
+            if (drained != null) return LeafRenewal.Failed(failure = drained, isDeferred = false)
 
             val caughtUp = storedGroups().firstOrNull { it.uuid == group.uuid }
 
@@ -2767,10 +2856,12 @@ class GroupSync internal constructor(
             is Result.Success -> when (outcome.data) {
                 MembershipChangeOutcome.MADE -> LeafRenewal.Made
 
-                MembershipChangeOutcome.PENDING -> {
-                    if (hasPendingChange(group.uuid)) behind += group.uuid
+                MembershipChangeOutcome.PENDING -> if (hasPendingChange(group.uuid)) {
+                    behind += group.uuid
 
-                    LeafRenewal.Held
+                    LeafRenewal.Held(isDeferred = false)
+                } else {
+                    LeafRenewal.Held(isDeferred = true)
                 }
             }
 
@@ -2779,14 +2870,14 @@ class GroupSync internal constructor(
 
                 GroupMembershipError.NotHeld, GroupMembershipError.ChangePending -> LeafRenewal.Skipped
 
-                is GroupMembershipError.Network -> LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+                is GroupMembershipError.Network -> LeafRenewal.Failed(failure = GroupSyncError.Membership(error), isDeferred = true)
 
                 else -> {
                     if (!error.isPassing()) {
                         setLeafRenewalDue(group.uuid, now() + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds)
                     }
 
-                    LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+                    LeafRenewal.Failed(failure = GroupSyncError.Membership(error), isDeferred = !error.isPassing())
                 }
             }
         }
@@ -2992,16 +3083,20 @@ private sealed interface LeafRenewal {
     data object Skipped : LeafRenewal
 
     /**
-     * Not heard to be taken, or over the server's limit, which drops it until the limit lifts: the
-     * groups after it wait for the next pass.
+     * Not heard to be taken, or over the server's limit, [isDeferred], which drops it until the
+     * limit lifts: the groups after it wait for the next pass.
      */
-    data object Held : LeafRenewal
+    class Held(override val isDeferred: Boolean) : LeafRenewal
 
     /** Answered `404` as it first went out: a server that takes no update yet, see [GroupApi.selfUpdate]. */
     data object Unreleased : LeafRenewal
 
-    /** Not made, for [failure]. */
-    class Failed(val failure: GroupSyncError) : LeafRenewal
+    /** Not made, for [failure], and due again later, [isDeferred], or at the next pass. */
+    class Failed(val failure: GroupSyncError, override val isDeferred: Boolean) : LeafRenewal
+
+    /** Whether the renewal is due again later, pushed back for what it came to, see [GroupEntity.leafRenewalDueAt]. */
+    val isDeferred: Boolean
+        get() = this == Unreleased
 }
 
 /**

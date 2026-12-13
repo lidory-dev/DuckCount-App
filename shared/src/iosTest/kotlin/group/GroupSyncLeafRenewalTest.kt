@@ -13,6 +13,7 @@ import message.ResendsBooked
 import mls.InMemoryMlsStore
 import mls.applyPendingCommitIn
 import mls.commitEpochOf
+import mls.discardPendingCommitIn
 import mls.encryptApplicationMessage
 import mls.inviteeKeyPackage
 import mls.rosterOf
@@ -747,6 +748,110 @@ class GroupSyncLeafRenewalTest {
         assertEquals(2, server.updates.size)
     }
 
+    /**
+     * Carol's two forged additions, which every device refuses: Alice's replacement takes the group
+     * back to its second generation, the server listing the third to climb back to, and books the
+     * next sync at once, which sends her update there, her leaf due or not. Bob's device takes both.
+     */
+    @Test
+    fun `the owner's device climbs back to the generation its replacement took the group down from`() =
+        runBlocking<Unit> {
+            bobDevice.dueAt(now + 1.days.inWholeMilliseconds)
+            server.stores(commit = carolsForgedAddition(), senderUuid = CAROL, departedMemberUuids = emptyList())
+            server.stores(commit = carolsForgedAddition(), senderUuid = CAROL, departedMemberUuids = emptyList())
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(1, server.replacements.size)
+            assertEquals(2L, server.generation)
+            assertEquals(3L, server.catchUpEpoch)
+            assertTrue(0L in aliceDevice.resends.seconds)
+            assertTrue(server.updates.isEmpty())
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(1, server.updates.size)
+            assertEquals(3L, server.generation)
+            assertNull(server.catchUpEpoch)
+            assertEquals(3L, aliceDevice.group().keyGeneration)
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(1, server.updates.size)
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(3L, bobDevice.group().keyGeneration)
+            assertFalse(bobDevice.group().isAwaitingOwner)
+            assertContentEquals(aliceDevice.group().groupKey, bobDevice.group().groupKey)
+        }
+
+    /**
+     * A long way to climb back, while a member asks for a GroupInfo: Bob, no owner, sends nothing;
+     * Alice's device sends a bounded number of updates a sync, booking the next at once, until the
+     * group is there.
+     */
+    @Test
+    fun `a catch-up sends a bounded number of updates a sync whoever asks for a GroupInfo`() =
+        runBlocking<Unit> {
+            server.catchUpEpoch = FIRST_KEY_GENERATION + 25
+            server.groupInfoWanted = true
+            bobDevice.dueAt(now + 1.days.inWholeMilliseconds)
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(server.updates.isEmpty())
+
+            for (sent in listOf(10, 20, 25)) {
+                aliceDevice.resends.seconds.clear()
+
+                assertNull(aliceDevice.sync().failure)
+
+                assertEquals(sent, server.updates.size)
+                assertEquals(FIRST_KEY_GENERATION + sent, aliceDevice.group().keyGeneration)
+                assertTrue(0L in aliceDevice.resends.seconds)
+            }
+
+            assertNull(server.catchUpEpoch)
+
+            aliceDevice.resends.seconds.clear()
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(25, server.updates.size)
+            assertFalse(0L in aliceDevice.resends.seconds)
+        }
+
+    /**
+     * The third update of a catch-up over the server's limit: the catch-up stops there, and waits
+     * for the limit to lift rather than ask again at the next sync.
+     */
+    @Test
+    fun `a catch-up stops at an update not taken and waits as long as it was pushed back`() =
+        runBlocking<Unit> {
+            var sent = 0
+
+            server.catchUpEpoch = FIRST_KEY_GENERATION + 5
+            server.onUpdate = { if (++sent == 3) server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 60) }
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(3, server.updates.size)
+            assertEquals(FIRST_KEY_GENERATION + 2, aliceDevice.group().keyGeneration)
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(3, server.updates.size)
+
+            now += 60.seconds.inWholeMilliseconds
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(6, server.updates.size)
+            assertEquals(FIRST_KEY_GENERATION + 5, aliceDevice.group().keyGeneration)
+            assertNull(server.catchUpEpoch)
+        }
+
     /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
     private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
         val dueAt = assertNotNull(group.leafRenewalDueAt)
@@ -787,11 +892,19 @@ class GroupSyncLeafRenewalTest {
             payload = ProfileKeyUpdate(profileEncryptionKey = profileKey).serialize(),
         )
 
-    /** The Commit adding Mallory built on Carol's copy, which no member's device takes but from the creator. */
-    private fun carolsForgedAddition(): ByteArray =
-        carol.loadGroup(mlsGroupId = carolGroupId).use { group ->
+    /**
+     * The Commit adding Mallory built on Carol's copy, which no member's device takes but from the
+     * creator, discarded there once built, so that another can be.
+     */
+    private suspend fun carolsForgedAddition(): ByteArray {
+        val commit = carol.loadGroup(mlsGroupId = carolGroupId).use { group ->
             group.addMembers(invitees = listOf(mallory.inviteeKeyPackage()), welcomePayload = null).commit
         }
+
+        carol.discardPendingCommitIn(mlsGroupId = carolGroupId)
+
+        return commit
+    }
 
     /**
      * The server as the API holds a group: its current members, those departed, its epoch, and the
@@ -823,6 +936,12 @@ class GroupSyncLeafRenewalTest {
 
         /** Whether another member asked for a GroupInfo of the epoch the group is in, see [GroupDto.groupInfoWanted]. */
         var groupInfoWanted = false
+
+        /**
+         * The generation the owner's replacement took the group down from, until a Commit stored
+         * brings it back there, see [GroupDto.catchUpEpoch].
+         */
+        var catchUpEpoch: Long? = null
 
         /** Alice's other groups Bob is in, listed as they are, taking no update. */
         val otherGroups = mutableListOf<GroupDto>()
@@ -864,6 +983,8 @@ class GroupSyncLeafRenewalTest {
 
             messages += uuid to commit
             generation += 1
+
+            if (catchUpEpoch?.let { generation >= it } == true) catchUpEpoch = null
 
             devices.filter { it.userUuid != senderUuid && it.userUuid in members }.forEach { device ->
                 device.receive(
@@ -956,15 +1077,20 @@ class GroupSyncLeafRenewalTest {
 
         /**
          * The owner's replacement: every Commit from the epoch it names on is undone, and its own
-         * stored in their place, for the epoch after it.
+         * stored in their place, for the epoch after it, the generation the group had reached kept
+         * for the owner's device to climb back to should that be higher, see [catchUpEpoch].
          */
         suspend fun replace(body: ReplaceGroupCommitBody): GroupMembershipAnswer {
+            val reached = generation
+
             replacements += body
             generation = body.replacesEpoch
             members -= body.removedMemberUuids.toSet()
 
             return taken(nonce = body.nonce, commitMessage = body.commitMessage) {
                 stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = ALICE, departedMemberUuids = emptyList())
+
+                if (reached > generation) catchUpEpoch = maxOf(catchUpEpoch ?: 0, reached)
 
                 GroupMembershipAnswer.Made
             }
@@ -1005,7 +1131,7 @@ class GroupSyncLeafRenewalTest {
                     memberUuids = members.toList(),
                     keyGeneration = generation,
                     departed = departed.toList(),
-                ).copy(groupInfoWanted = groupInfoWanted),
+                ).copy(groupInfoWanted = groupInfoWanted, catchUpEpoch = catchUpEpoch),
             ) + others
         }
     }

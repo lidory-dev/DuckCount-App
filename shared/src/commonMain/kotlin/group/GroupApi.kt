@@ -252,9 +252,10 @@ class GroupApi(
      * changing nothing else, see [SelfUpdateBody], which any current member may do, see
      * [GroupMembershipAnswer]: answered as every other route storing a Commit is, its nonce first,
      * then its epoch, and only then the server's limit on updates, per group and per caller, so that
-     * a `429` is an update this request did not store, for an epoch the group is still in. It wakes
-     * nobody, the members reading it at their next sync. Given as long as a removal, the Commit
-     * carrying a path to every member.
+     * a `429` is an update this request did not store, for an epoch the group is still in. The
+     * owner's updates while the group climbs back to [GroupDto.catchUpEpoch] are held to the limit
+     * per caller alone. It wakes nobody, the members reading it at their next sync. Given as long as
+     * a removal, the Commit carrying a path to every member.
      *
      * A `404` is a caller who is no current member of the group, the proxy in front of the server as
      * it is redeployed, or a server that takes no update yet: one whose members' devices would not

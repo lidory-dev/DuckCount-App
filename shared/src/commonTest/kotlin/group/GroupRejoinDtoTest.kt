@@ -5,6 +5,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
@@ -32,6 +33,14 @@ class GroupRejoinDtoTest {
     @Test
     fun `a group listed as wanting a GroupInfo says so`() {
         assertTrue(json.decodeFromString<GroupDto>("""$listed,"group_info_wanted":true}""").groupInfoWanted)
+    }
+
+    /** See [GroupDto.catchUpEpoch]: none from a server that predates it, nor once the group is back there. */
+    @Test
+    fun `a group listed with a generation to climb back to says which`() {
+        assertNull(json.decodeFromString<GroupDto>("$listed}").catchUpEpoch)
+        assertNull(json.decodeFromString<GroupDto>("""$listed,"catch_up_epoch":null}""").catchUpEpoch)
+        assertEquals(7L, json.decodeFromString<GroupDto>("""$listed,"catch_up_epoch":7}""").catchUpEpoch)
     }
 
     @Test

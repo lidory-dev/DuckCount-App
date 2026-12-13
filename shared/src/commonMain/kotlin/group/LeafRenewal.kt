@@ -28,6 +28,14 @@ internal val LEAF_RENEWAL_JITTER: Duration = 1.days
 internal val LEAF_RENEWAL_BACKOFF: Duration = 1.days
 
 /**
+ * How many updates the owner's device sends in one group in one sync to bring it back to the
+ * generation its replacement took it down from, see [GroupDto.catchUpEpoch]: the next sync, booked
+ * at once, sends the rest, so that one sync never runs long, nor for good on a server that keeps
+ * listing more.
+ */
+internal const val MAX_CATCH_UP_UPDATES = 10
+
+/**
  * When the user's leaf in a group is next due once a Commit of theirs the server took there
  * renewed it at [now], in milliseconds since the epoch: [LEAF_RENEWAL_PERIOD] on, give or take
  * [LEAF_RENEWAL_JITTER], drawn from [random].

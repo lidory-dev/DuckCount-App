@@ -513,6 +513,19 @@ data class GroupDto(
      */
     @SerialName("group_info_wanted")
     val groupInfoWanted: Boolean = false,
+
+    /**
+     * The generation the group had reached before its owner's replacement took it back to fewer,
+     * see [ReplaceGroupCommitBody], for as long as [keyGeneration] is below it, and null otherwise:
+     * a member whose device applied the Commits the replacement reverted holds to the highest epoch
+     * it applied, and rejoins only from a GroupInfo of that epoch or a later one. So the owner's
+     * device commits updates of its own leaf, one after the other, until the group is back there,
+     * see [GroupSync.renewLeaves], which the server lets through its daily limit on updates per
+     * group, and clears this once a Commit stored brings the group there. Null too from a server
+     * that predates it, which lists no such field.
+     */
+    @SerialName("catch_up_epoch")
+    val catchUpEpoch: Long? = null,
 )
 
 /** One member listed among the [GroupDto.departed]. */
