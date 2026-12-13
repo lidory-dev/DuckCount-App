@@ -197,8 +197,9 @@ class GroupSyncPass(
  * 8. Every leave owed is sent, see [leaveDeclined]: that of every group this device declined,
  *    those this pass declined included, and of every group the user left, see [GroupLeaver]. And
  *    the user's leaf is renewed in every group in step with the server where it is due, see
- *    [renewLeaves]: a week after their last Commit there, give or take, and at once once they
- *    joined it from their last-resort key package, in this very pass.
+ *    [renewLeaves]: a week after their last Commit there, give or take, once no member waits for
+ *    a GroupInfo of the epoch it is in, and at once once they joined it from their last-resort key
+ *    package, in this very pass.
  * 9. Once every group is caught up, the key to the user's own profile is posted into each owed
  *    it: each they joined, or rejoined, or whose creator seated somebody, since they last posted it
  *    there, see [takeProfileKeys], and each once their key rotates, see [GroupProfileKeyDelivery].
@@ -2272,7 +2273,8 @@ class GroupSync internal constructor(
      * [standing], is kept as waiting for its owner, see [GroupEntity.isAwaitingOwner]. The user's
      * leaf is due to be renewed at once when the Welcome was sealed to their last-resort key
      * package, which outlives the join, as the join or the inspection says, the library having a
-     * host go by the inspection should the join fail after storing; and a period on otherwise, see
+     * host go by the inspection should the join fail after storing, see
+     * [GroupEntity.isLeafFromLastResort]; and a period on otherwise, see
      * [GroupEntity.leafRenewalDueAt].
      *
      * The keys to the members' profiles are in the payload of the Welcome, see [welcomeHandoverOf],
@@ -2337,6 +2339,7 @@ class GroupSync internal constructor(
                 )
 
                 val mlsGroupId = join.mlsGroupId
+                val isFromLastResort = join.isFromLastResort || inspection.fromLastResort
 
                 // The Welcome's tree and key, before anything after it changes them. Nothing past the
                 // join may throw: storage failing here leaves the signature keys to the Commits after
@@ -2399,11 +2402,8 @@ class GroupSync internal constructor(
                     // The user never created a group they join: its creator's device replaces it.
                     isAwaitingOwner = !caughtUp.isRemoved && caughtUp.failure == null &&
                         (caughtUp.refused.any { it.epoch == epoch } || group.keyGeneration > epoch),
-                    leafRenewalDueAt = if (join.isFromLastResort || inspection.fromLastResort) {
-                        now()
-                    } else {
-                        nextLeafRenewalAfter(now = now())
-                    },
+                    leafRenewalDueAt = if (isFromLastResort) now() else nextLeafRenewalAfter(now = now()),
+                    isLeafFromLastResort = isFromLastResort,
                 )
 
                 // Not kept, the Welcome is spent all the same, so the group goes, and the next sync
@@ -2597,7 +2597,11 @@ class GroupSync internal constructor(
      * Only in a group in step with the server, see [isRenewable]: elsewhere the server would take
      * no Commit of the epoch this device is at, or would take it over a change of the user's still
      * waiting, or the update would link the user's older keys to a group no member confirmed. A
-     * group due that is not in step waits for a pass that finds it so.
+     * group due that is not in step waits for a pass that finds it so. Nor while the listing says
+     * another member asked for a GroupInfo of the epoch the group is in, see
+     * [GroupDto.groupInfoWanted], which this pass publishes and an update would leave behind, see
+     * [GroupRejoiner.publishUnderGroupsLock]: but for a leaf still holding the key of the user's
+     * last-resort key package, see [GroupEntity.isLeafFromLastResort], which waits on nobody.
      *
      * Refused for its epoch, another member's Commit having taken it first, the group is read, see
      * [drain], and the update made once more over that Commit if the group is still in step: once
@@ -2639,6 +2643,8 @@ class GroupSync internal constructor(
                 }
 
                 dueAt > now || listing == null -> continue
+
+                listing.groupInfoWanted && !group.isLeafFromLastResort -> continue
 
                 !isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind) -> continue
 
@@ -2791,9 +2797,10 @@ class GroupSync internal constructor(
      * its members, [memberUuids], the creator their admin, in place of whatever this device held
      * of it, [keys] among the generations of its key, the newest as its key, the signature key each
      * of [signatureKeys] signs with, by user UUID, whether it waits for its owner,
-     * [isAwaitingOwner], see [GroupEntity.isAwaitingOwner], and when the user's leaf there is due to
-     * be renewed, [leafRenewalDueAt], see [GroupEntity.leafRenewalDueAt], and says whether it was
-     * saved.
+     * [isAwaitingOwner], see [GroupEntity.isAwaitingOwner], when the user's leaf there is due to be
+     * renewed, [leafRenewalDueAt], see [GroupEntity.leafRenewalDueAt], and whether it holds the key
+     * of their last-resort key package, [isLeafFromLastResort], see
+     * [GroupEntity.isLeafFromLastResort], and says whether it was saved.
      */
     private suspend fun keep(
         group: GroupDto,
@@ -2807,6 +2814,7 @@ class GroupSync internal constructor(
         isLeft: Boolean,
         isAwaitingOwner: Boolean,
         leafRenewalDueAt: Long?,
+        isLeafFromLastResort: Boolean = false,
     ): Boolean {
         val groupKey = keys.maxBy { it.generation }
 
@@ -2826,6 +2834,7 @@ class GroupSync internal constructor(
             handedProfileKeyHash = null,
             isAwaitingOwner = isAwaitingOwner,
             leafRenewalDueAt = leafRenewalDueAt,
+            isLeafFromLastResort = isLeafFromLastResort,
         )
 
         return try {

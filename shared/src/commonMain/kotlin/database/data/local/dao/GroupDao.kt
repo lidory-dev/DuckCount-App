@@ -540,7 +540,8 @@ interface GroupDao {
      * its generation and this device applied it, records the group as backed up, the Commit having
      * carried the user's copy of it, see `group.AddGroupMembersBody.keyCopy`, sets when the user's
      * leaf there, which the Commit renewed, is next due, [leafRenewalDueAt], see
-     * [GroupEntity.leafRenewalDueAt], and drops the change that made it, see
+     * [GroupEntity.leafRenewalDueAt], no longer holding the key of a last-resort key package, see
+     * [GroupEntity.isLeafFromLastResort], and drops the change that made it, see
      * [PendingMembershipChangeEntity], in one transaction: a change dropped without its key taken
      * would leave the group sealing under a key of an epoch it left, while one whose key is taken and
      * that is sent again only hears it was taken already. The key it replaces stays among the
@@ -551,9 +552,13 @@ interface GroupDao {
         upsertKeys(keys = listOf(key))
         updateGroupKey(uuid = key.groupUuid, groupKey = key.groupKey, keyGeneration = key.generation)
         markBackedUp(uuid = key.groupUuid)
-        setLeafRenewalDueAt(uuid = key.groupUuid, leafRenewalDueAt = leafRenewalDueAt)
+        setLeafRenewed(uuid = key.groupUuid, leafRenewalDueAt = leafRenewalDueAt)
         deleteMembershipChange(groupUuid = key.groupUuid)
     }
+
+    /** See [takeCommittedKey]. */
+    @Query("UPDATE GroupEntity SET leafRenewalDueAt = :leafRenewalDueAt, isLeafFromLastResort = false WHERE uuid = :uuid")
+    suspend fun setLeafRenewed(uuid: String, leafRenewalDueAt: Long)
 
     /**
      * Records when the user's leaf in the group [uuid] is next due to be renewed,

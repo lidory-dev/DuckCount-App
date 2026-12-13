@@ -19,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -92,11 +93,12 @@ class DatabaseMigrationTest {
     /** Takes off what version 4 adds, see [AppDatabase]. */
     private fun dropVersion4Columns(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
+        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN isLeafFromLastResort")
         connection.execSQL("ALTER TABLE PendingMembershipChangeEntity DROP COLUMN sentAt")
     }
 
     /**
-     * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt` and
+     * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt` and `isLeafFromLastResort`, and
      * `PendingMembershipChangeEntity.sentAt`: so the file is made by this build, with a group the
      * user is in and a change of theirs pending there, the columns taken off and the version put
      * back.
@@ -151,6 +153,7 @@ class DatabaseMigrationTest {
             assertEquals(2L, group.keyGeneration)
             assertContentEquals(byteArrayOf(3, 3), group.mlsGroupId)
             assertNull(group.leafRenewalDueAt)
+            assertFalse(group.isLeafFromLastResort)
 
             val change = database.groupDao.getMembershipChanges().single()
 

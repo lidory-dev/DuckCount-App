@@ -694,6 +694,59 @@ class GroupSyncLeafRenewalTest {
         assertEquals(1, bobDevice.renewals)
     }
 
+    /**
+     * A member asked for a GroupInfo of the epoch the group is in, which Bob's device publishes:
+     * his update, due, waits until nobody is asking, rather than leave that GroupInfo behind.
+     */
+    @Test
+    fun `an update due waits while a member asks for a GroupInfo`() = runBlocking<Unit> {
+        server.groupInfoWanted = true
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+
+        server.groupInfoWanted = false
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+    }
+
+    /**
+     * Erin's leaf holds the key of her last-resort key package: her update waits for no GroupInfo,
+     * neither in the pass that joins nor once the server's limit pushed it back, which her device
+     * keeps track of until an update of hers is taken; the next one waits as any does.
+     */
+    @Test
+    fun `an update due from a last-resort join waits for no GroupInfo`() = runBlocking<Unit> {
+        val erinDevice = Device(client = erin, userUuid = ERIN, mlsGroupId = null)
+
+        server.groupInfoWanted = true
+        server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 30)
+        erin.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+        erinDevice.receive(groupMessageOf(uuid = "welcome", senderUuid = ALICE, message = creation.welcome))
+
+        assertNull(erinDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+        assertTrue(erinDevice.group().isLeafFromLastResort)
+
+        now += 30.seconds.inWholeMilliseconds
+
+        assertNull(erinDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+        assertEquals(2L, erinDevice.group().keyGeneration)
+        assertFalse(erinDevice.group().isLeafFromLastResort)
+
+        erinDevice.dueAt(now)
+
+        assertNull(erinDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+    }
+
     /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
     private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
         val dueAt = assertNotNull(group.leafRenewalDueAt)
@@ -767,6 +820,9 @@ class GroupSyncLeafRenewalTest {
          * a test has it be, see [storeHeldBack], as a request still under way on the server would.
          */
         var holdsBackNextUpdate = false
+
+        /** Whether another member asked for a GroupInfo of the epoch the group is in, see [GroupDto.groupInfoWanted]. */
+        var groupInfoWanted = false
 
         /** Alice's other groups Bob is in, listed as they are, taking no update. */
         val otherGroups = mutableListOf<GroupDto>()
@@ -949,7 +1005,7 @@ class GroupSyncLeafRenewalTest {
                     memberUuids = members.toList(),
                     keyGeneration = generation,
                     departed = departed.toList(),
-                ),
+                ).copy(groupInfoWanted = groupInfoWanted),
             ) + others
         }
     }
@@ -1014,7 +1070,8 @@ class GroupSyncLeafRenewalTest {
             recordSignatureKeys = {},
             rebuildWakeList = {},
             takeCommittedKey = { key, dueAt ->
-                groups[key.groupUuid] = groups.getValue(key.groupUuid).with(key = key, isBackedUp = true, leafRenewalDueAt = dueAt)
+                groups[key.groupUuid] = groups.getValue(key.groupUuid)
+                    .with(key = key, isBackedUp = true, leafRenewalDueAt = dueAt, isLeafFromLastResort = false)
                 pending.remove(key.groupUuid)
             },
             deferLeafRenewal = ::deferTo,
@@ -1187,6 +1244,7 @@ private fun GroupEntity.with(
     isAwaitingOwner: Boolean = this.isAwaitingOwner,
     isLeft: Boolean = this.isLeft,
     leafRenewalDueAt: Long? = this.leafRenewalDueAt,
+    isLeafFromLastResort: Boolean = this.isLeafFromLastResort,
 ) = GroupEntity(
     uuid = uuid,
     title = title,
@@ -1204,4 +1262,5 @@ private fun GroupEntity.with(
     isAwaitingOwner = isAwaitingOwner,
     isDeleted = isDeleted,
     leafRenewalDueAt = leafRenewalDueAt,
+    isLeafFromLastResort = isLeafFromLastResort,
 )

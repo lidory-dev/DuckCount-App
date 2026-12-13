@@ -380,6 +380,28 @@ class GroupDaoTest {
         }
     }
 
+    /** The user's own Commit renewed their leaf, which no longer holds their last-resort key package's key. */
+    @Test
+    fun `a key a Commit of the user's led to clears the leaf of the last-resort key package`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP, groupKey = OLD_KEY, isLeafFromLastResort = true))
+            database.groupDao.upsertMembershipChange(changeOf(MembershipChangeKind.SELF_UPDATE, commitEpoch = 1))
+
+            assertTrue(assertNotNull(database.groupDao.get(uuid = GROUP)).isLeafFromLastResort)
+
+            database.groupDao.setLeafRenewalDueAt(uuid = GROUP, leafRenewalDueAt = 5)
+
+            assertTrue(assertNotNull(database.groupDao.get(uuid = GROUP)).isLeafFromLastResort)
+
+            database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY), leafRenewalDueAt = RENEWAL_DUE)
+
+            val group = assertNotNull(database.groupDao.get(uuid = GROUP))
+
+            assertFalse(group.isLeafFromLastResort)
+            assertEquals(RENEWAL_DUE, group.leafRenewalDueAt)
+        }
+    }
+
     /** When an update was last sent is that of the one waiting on the server, never one to make again. */
     @Test
     fun `the time an update was sent is recorded on the change waiting on the server`() = runBlocking<Unit> {
@@ -919,6 +941,7 @@ private fun groupOf(
     isBackedUp: Boolean = true,
     isLeft: Boolean = false,
     handedProfileKeyHash: String? = null,
+    isLeafFromLastResort: Boolean = false,
 ) = GroupEntity(
     uuid = uuid,
     title = "Ski trip",
@@ -932,4 +955,5 @@ private fun groupOf(
     isBackedUp = isBackedUp,
     isLeft = isLeft,
     handedProfileKeyHash = handedProfileKeyHash,
+    isLeafFromLastResort = isLeafFromLastResort,
 )
