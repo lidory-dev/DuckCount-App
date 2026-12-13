@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "dd6cf43988e5e1f31cd1ad9591f4fbf2",
+    "identityHash": "188efd4028011193d6fd2475c596e0ac",
     "entities": [
       {
         "tableName": "UserEntity",
@@ -741,7 +741,7 @@
       },
       {
         "tableName": "PendingChannelUpdateEntity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peerUuid` TEXT NOT NULL, `mlsGroupId` BLOB NOT NULL, `commitMessage` BLOB NOT NULL, `commitEpoch` INTEGER NOT NULL, PRIMARY KEY(`peerUuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peerUuid` TEXT NOT NULL, `mlsGroupId` BLOB NOT NULL, `commitMessage` BLOB NOT NULL, `commitEpoch` INTEGER NOT NULL, `resendAt` INTEGER, `notFoundResends` INTEGER NOT NULL, PRIMARY KEY(`peerUuid`))",
         "fields": [
           {
             "fieldPath": "peerUuid",
@@ -764,6 +764,17 @@
           {
             "fieldPath": "commitEpoch",
             "columnName": "commitEpoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "resendAt",
+            "columnName": "resendAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "notFoundResends",
+            "columnName": "notFoundResends",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -1345,7 +1356,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dd6cf43988e5e1f31cd1ad9591f4fbf2')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '188efd4028011193d6fd2475c596e0ac')"
     ]
   }
 }

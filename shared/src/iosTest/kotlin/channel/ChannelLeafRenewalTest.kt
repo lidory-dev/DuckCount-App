@@ -328,6 +328,117 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * The server stores Alice's update and its answer is lost, then something on the way answers its
+     * resends a plain `404`, which says nothing of the first: her device keeps it, reads nothing of
+     * Bob's, who took it, and sends it again only once a wait is over, twice as long after each. Once
+     * a resend gets through, the server answers it as stored, and her device applies it and reads
+     * Bob's message.
+     */
+    @Test
+    fun `an update whose resend is answered a plain 404 is kept until the server answers`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        server.losesAnswersTo = ALICE
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+
+        val update = server.commits().single()
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertEquals(firstEpoch + 1, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        val bobsMessage = bobDevice.send(text = "after Alice's update")
+
+        server.losesAnswersTo = null
+        server.answersNotFoundTo = ALICE
+        now += 1.minutes.inWholeMilliseconds
+
+        assertEquals(
+            DirectMessageSyncError.Network(NetworkError.NOT_FOUND),
+            assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync()).error,
+        )
+
+        val pending = assertNotNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+
+        assertContentEquals(update.message, pending.commitMessage)
+        assertEquals(now + 10.minutes.inWholeMilliseconds, pending.resendAt)
+        assertEquals(10.minutes.inWholeSeconds, aliceDevice.booked.seconds.last())
+        assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertTrue(aliceDevice.offered.isEmpty())
+        assertFalse(bobsMessage.uuid in aliceDevice.acknowledged)
+        assertTrue(server.waitingFor(ALICE).any { it.uuid == bobsMessage.uuid })
+
+        val tries = server.triesFrom(ALICE)
+
+        now += 5.minutes.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(tries, server.triesFrom(ALICE))
+        assertEquals(5.minutes.inWholeSeconds, aliceDevice.booked.seconds.last())
+        assertTrue(aliceDevice.offered.isEmpty())
+        assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+        now += 5.minutes.inWholeMilliseconds
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+        assertEquals(tries + 1, server.triesFrom(ALICE))
+        assertEquals(20.minutes.inWholeSeconds, aliceDevice.booked.seconds.last())
+        assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+        server.answersNotFoundTo = null
+        now += 20.minutes.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        val roster = alice.rosterOf(mlsGroupId = channel)
+
+        assertEquals(firstEpoch + 1, roster.epoch)
+        assertFalse(roster.hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertRenewedAt(aliceDevice.channel(), renewedAt = now)
+        assertEquals(listOf("after Alice's update"), aliceDevice.offered)
+        assertEquals(1, server.commits().size)
+    }
+
+    /**
+     * Alice's update, as it first goes out, is answered a plain `404`, a peer the server knows nothing
+     * of or anything on the way, which nothing earlier can have been stored behind: it is dropped,
+     * nothing is reported, and that channel's renewal waits a day, while her channel to Carol is
+     * renewed when due.
+     */
+    @Test
+    fun `an update answered a plain 404 as it first goes out waits a day in its channel only`() =
+        runBlocking<Unit> {
+            val toCarol = channelWithCarol()
+
+            aliceDevice.holdChannel(dueAt = now)
+            aliceDevice.holdChannelTo(peerUuid = CAROL, mlsGroupId = toCarol, dueAt = now + 1.hours.inWholeMilliseconds)
+
+            server.answersNotFoundTo = ALICE
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(1, server.triesFrom(ALICE))
+            assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+            assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+            assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+            assertEquals(now + 1.days.inWholeMilliseconds, aliceDevice.channel().leafRenewalDueAt)
+            assertEquals(now + 1.hours.inWholeMilliseconds, aliceDevice.channelTo(peerUuid = CAROL).leafRenewalDueAt)
+            assertEquals(1.hours.inWholeSeconds, aliceDevice.booked.seconds.last())
+
+            server.answersNotFoundTo = null
+            now += 1.hours.inWholeMilliseconds
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(CAROL, server.commits().single().recipient)
+            assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+            assertRenewedAt(aliceDevice.channelTo(peerUuid = CAROL), renewedAt = now)
+        }
+
+    /**
      * Alice built the channel and Bob has not been read in it: the Welcome still rides along, and her
      * leaf, due, waits. Once his first message is read, it goes in the same pass.
      */
@@ -666,6 +777,11 @@ class ChannelLeafRenewalTest {
         /** The user whose Commits' answers are lost after the server acted on them, if any. */
         var losesAnswersTo: String? = null
 
+        /** The user whose Commits something on the way answers a plain `404`, never forwarding them, if any. */
+        var answersNotFoundTo: String? = null
+
+        private val tries = mutableMapOf<String, Int>()
+
         /** The refusal every Commit gets, before anything is stored, while set. */
         var rateLimited: ChannelCommitAnswer.RateLimited? = null
 
@@ -680,6 +796,9 @@ class ChannelLeafRenewalTest {
 
         /** What the server answered every Commit from [sender], lost or not. */
         fun answersTo(sender: String): List<ChannelCommitAnswer> = answers[sender].orEmpty()
+
+        /** How many Commits [sender] posted, whether the server saw them or not. */
+        fun triesFrom(sender: String): Int = tries[sender] ?: 0
 
         fun waitingFor(userUuid: String): List<DirectMessageDto> = inboxes[userUuid].orEmpty().toList()
 
@@ -696,6 +815,10 @@ class ChannelLeafRenewalTest {
 
                 return ChannelCommitAnswer.Stored
             }
+
+            tries[sender] = triesFrom(sender) + 1
+
+            if (sender == answersNotFoundTo) return ChannelCommitAnswer.Refused(NetworkError.NOT_FOUND)
 
             beforeNextCommitFrom.remove(sender)?.invoke()
 

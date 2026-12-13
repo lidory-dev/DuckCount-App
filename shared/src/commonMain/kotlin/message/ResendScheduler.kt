@@ -23,8 +23,9 @@ package message
  * `group.DEPARTED_GRACE`: the sync this runs is the one that removes them. And so does the next
  * renewal of the user's leaf in their groups and channels, see `group.GroupSync.renewLeaves` and
  * `channel.ChannelLeafRenewal`, for a device nothing else wakes in the meantime, an update of
- * theirs to a channel the server did not answer, and, at once, the climb of a group its owner's
- * replacement took back to fewer generations than it had, see `group.GroupDto.catchUpEpoch`.
+ * theirs to a channel the server did not answer, or whose resend was answered a plain `404`, for
+ * when it is sent again, and, at once, the climb of a group its owner's replacement took back to
+ * fewer generations than it had, see `group.GroupDto.catchUpEpoch`.
  *
  * Bound on Android, which runs the sync a push starts, see `PushWork.enqueueResend` in
  * `:composeApp`; on iOS, where a push wakes the app only when iOS lets it, to a timer running the

@@ -11,9 +11,10 @@ import androidx.room.PrimaryKey
  * Written before it first goes out, and sent again, byte for byte, by every later sync until the
  * server answers: an answer that never came back may well have been the server storing it, which
  * it answers a resend of the very same Commit as it answered the first, while another Commit would
- * be refused for the epoch this one took. Meanwhile nothing the peer sent is read, see
- * `message.DirectMessageSync`: whatever they sent after taking it would be of an epoch this device
- * has not reached.
+ * be refused for the epoch this one took. A resend answered a plain `404`, which anything on the
+ * way can answer, waits before it goes again, see [resendAt]. Meanwhile nothing the peer sent is
+ * read, see `message.DirectMessageSync`: whatever they sent after taking it would be of an epoch
+ * this device has not reached.
  *
  * One per peer at most, in the group it was built in, which the channel may have moved on from
  * since: the library keeps one Commit pending per group, and no update is built while one waits.
@@ -32,4 +33,14 @@ class PendingChannelUpdateEntity(
 
     /** The epoch the group was in when it was built, which it takes the group past once applied. */
     val commitEpoch: Long,
+
+    /**
+     * When it is next sent again, in milliseconds since the epoch, once a resend of it was answered a
+     * plain `404`, which says nothing of an earlier send, see `channel.notFoundResendWait`; null to
+     * send it again at the next sync.
+     */
+    val resendAt: Long? = null,
+
+    /** How many of its resends were answered a plain `404`, which sets how long the next waits, see [resendAt]. */
+    val notFoundResends: Int = 0,
 )

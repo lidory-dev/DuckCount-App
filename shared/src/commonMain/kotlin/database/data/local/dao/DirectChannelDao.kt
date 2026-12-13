@@ -99,6 +99,16 @@ interface DirectChannelDao {
     suspend fun deletePendingUpdate(peerUuid: String)
 
     /**
+     * Holds the update waiting on the server in a channel to [peerUuid] back until [resendAt], its
+     * resends answered a plain `404` [notFoundResends] times, see [PendingChannelUpdateEntity.resendAt].
+     */
+    @Query(
+        """UPDATE PendingChannelUpdateEntity SET resendAt = :resendAt, notFoundResends = :notFoundResends
+        WHERE peerUuid = :peerUuid""",
+    )
+    suspend fun holdPendingUpdate(peerUuid: String, resendAt: Long, notFoundResends: Int)
+
+    /**
      * Records that the user's update built in [commitEpoch] of [mlsGroupId] was applied, unless the
      * channel to [peerUuid] moved on from it: their leaf is next due at [dueAt], and the peer, if not
      * read since the group was recorded, is taken to be at [commitEpoch], see

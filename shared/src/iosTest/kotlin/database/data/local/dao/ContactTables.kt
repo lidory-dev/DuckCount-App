@@ -306,6 +306,8 @@ internal object NoChannels : DirectChannelDao {
     override suspend fun getPendingUpdate(peerUuid: String): PendingChannelUpdateEntity? = error("Not used here")
     override suspend fun insertPendingUpdate(update: PendingChannelUpdateEntity) = error("Not used here")
     override suspend fun deletePendingUpdate(peerUuid: String) = error("Not used here")
+    override suspend fun holdPendingUpdate(peerUuid: String, resendAt: Long, notFoundResends: Int) =
+        error("Not used here")
 
     override suspend fun markRenewed(peerUuid: String, mlsGroupId: ByteArray, commitEpoch: Long, dueAt: Long) =
         error("Not used here")

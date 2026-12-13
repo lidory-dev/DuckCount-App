@@ -235,9 +235,12 @@ sealed interface ChannelCommitAnswer {
     data object Closed : ChannelCommitAnswer
 
     /**
-     * Refused before anything was stored: a body the server could not take, a `400`, `413` or `422`,
-     * or a `404` without the body of [Closed], a recipient it knows nothing of or the proxy in front
-     * of it answering every route while it is being redeployed, which forwards nothing.
+     * Refused, this request storing nothing: a body the server could not take, a `400`, `413` or
+     * `422`, or a `404` without the body of [Closed], a recipient it knows nothing of or anything
+     * between the app and the server, which forwards nothing. A `404` to a resend says nothing of
+     * the send before, whose answer was lost: the server answers the resend of a Commit it stored as
+     * [Stored] before it looks the recipient up, but whatever is on the way can answer the resend
+     * alone, see `channel.ChannelLeafRenewal`.
      */
     data class Refused(val error: NetworkError) : ChannelCommitAnswer
 

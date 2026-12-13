@@ -28,9 +28,25 @@ import uniffi.lidory_crypto_core.MlsException
 import util.NetworkError
 import util.Result
 import util.nowEpochMilliseconds
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /** How long an update the server did not answer waits before it is sent again, in seconds. */
 private const val UNANSWERED_UPDATE_RESEND_SECONDS = 60L
+
+/** How long an update waits before it is sent again once a first resend of it was answered a plain `404`. */
+private val NOT_FOUND_RESEND_FIRST_WAIT: Duration = 10.minutes
+
+/**
+ * How long an update waits before it is sent again once a resend of it was answered a plain `404`,
+ * which says nothing of an earlier send whose answer was lost, see [ChannelCommitAnswer.Refused],
+ * when [notFoundResends] resends were answered so before: doubled with each, from
+ * [NOT_FOUND_RESEND_FIRST_WAIT] up to a day, see [LEAF_RENEWAL_BACKOFF], so that a `404` that keeps
+ * coming has it sent once a day at most, and one that passed holds its peer back no longer than
+ * needed.
+ */
+internal fun notFoundResendWait(notFoundResends: Int): Duration =
+    (NOT_FOUND_RESEND_FIRST_WAIT * (1 shl notFoundResends.coerceIn(0, 10))).coerceAtMost(LEAF_RENEWAL_BACKOFF)
 
 /**
  * How many epochs past the latest one the peer was read at, see [DirectChannelEntity.peerEpoch],
@@ -66,7 +82,9 @@ internal const val MAX_EPOCHS_AHEAD_OF_PEER = 2
  * - unanswered, it is kept, see [PendingChannelUpdateEntity], and sent again, byte for byte, until
  *   the server says: it answers a resend of the very Commit it stored as it answered the first.
  *   Nothing its peer sent is read meanwhile, see [ChannelUpdatePass.held]: once they took it, they
- *   send in an epoch this device has not reached.
+ *   send in an epoch this device has not reached. A resend answered a plain `404`, which anything
+ *   on the way can answer, says nothing of the send before: it is kept alike, and waits longer each
+ *   time before it is sent again, see [notFoundResendWait].
  *
  * Only once what the peer sent is read, see [DirectMessageSync], so that the update is not built in
  * an epoch the peer left, and only in a channel the peer has been seen in: not one whose Welcome
@@ -114,11 +132,14 @@ class ChannelLeafRenewal internal constructor(
      *
      * One no longer pending in its group, or whose group is gone, is dropped unsent: applied or
      * discarded already, by a process that stopped before dropping it, or deleted with its channel.
-     * Over what the user may send everybody, the others are left unsent, and their peers held, until
-     * the limit lifts. A server that takes no Commit to a channel yet still answers the resend of one
-     * it stored before as stored, so each of the others is still sent.
+     * One whose resend was answered a plain `404` is not sent before its wait is over, see
+     * [PendingChannelUpdateEntity.resendAt], its peer held, and the sync booked for then. Over what
+     * the user may send everybody, the others are left unsent, and their peers held, until the limit
+     * lifts. A server that takes no Commit to a channel yet still answers the resend of one it stored
+     * before as stored, so each of the others is still sent.
      */
     internal suspend fun resendPending(): ChannelUpdatePass {
+        val now = now()
         val pending = directChannelDao.getPendingUpdates()
 
         if (pending.isEmpty()) return ChannelUpdatePass()
@@ -152,9 +173,26 @@ class ChannelLeafRenewal internal constructor(
                 continue
             }
 
+            val resendAt = update.resendAt
+
+            if (resendAt != null && resendAt > now) {
+                pass.held += update.peerUuid
+
+                resendScheduler.resendAfter(seconds = (resendAt - now + 999) / 1000)
+
+                continue
+            }
+
             val answer = sendUpdate(update.peerUuid, update.mlsGroupId, update.commitMessage)
 
-            val sendable = settle(client = client, update = update, answer = answer, isRetry = false, pass = pass)
+            val sendable = settle(
+                client = client,
+                update = update,
+                answer = answer,
+                isRetry = false,
+                isResend = true,
+                pass = pass,
+            )
 
             if (sendable == Sendable.NOTHING) {
                 pending.drop(index + 1).forEach { pass.held += it.peerUuid }
@@ -220,7 +258,14 @@ class ChannelLeafRenewal internal constructor(
 
             val answer = sendUpdate(update.peerUuid, update.mlsGroupId, update.commitMessage)
 
-            val sendable = settle(client = client, update = update, answer = answer, isRetry = retrying != null, pass = pass)
+            val sendable = settle(
+                client = client,
+                update = update,
+                answer = answer,
+                isRetry = retrying != null,
+                isResend = false,
+                pass = pass,
+            )
 
             if (sendable != Sendable.ANY) break
         }
@@ -284,7 +329,14 @@ class ChannelLeafRenewal internal constructor(
     /**
      * Acts on what the server answered [update], see [ChannelLeafRenewal], noting in [pass] what
      * the pass is to make of it, and says what the pass may still send, see [Sendable]. [isRetry] is
-     * whether it was made once more over the peer's update earlier in the pass, see [renewDue].
+     * whether it was made once more over the peer's update earlier in the pass, see [renewDue], and
+     * [isResend] whether it went out before, its answer lost, see [resendPending].
+     *
+     * A plain `404`, a peer the server knows nothing of or anything on the way, drops an update as it
+     * first goes out for a day, and is not for the sync to report. The same `404` to a resend says
+     * nothing of the send before, which the server may have stored and the peer taken: the update is
+     * kept, its peer held, and it waits before it is sent again, see [notFoundResendWait], which the
+     * sync is booked for, the `404` reported.
      *
      * The user's storage failing as the Commit is applied or discarded keeps it, as unanswered: the
      * server answers it alike when it is sent again.
@@ -294,6 +346,7 @@ class ChannelLeafRenewal internal constructor(
         update: PendingChannelUpdateEntity,
         answer: ChannelCommitAnswer,
         isRetry: Boolean,
+        isResend: Boolean,
         pass: PassBuilder,
     ): Sendable {
         val peerUuid = update.peerUuid
@@ -353,14 +406,29 @@ class ChannelLeafRenewal internal constructor(
             }
 
             is ChannelCommitAnswer.Refused -> {
+                val isNotFound = answer.error == NetworkError.NOT_FOUND
+
+                if (isNotFound && isResend) {
+                    val wait = notFoundResendWait(notFoundResends = update.notFoundResends)
+
+                    directChannelDao.holdPendingUpdate(
+                        peerUuid = peerUuid,
+                        resendAt = now() + wait.inWholeMilliseconds,
+                        notFoundResends = update.notFoundResends + 1,
+                    )
+
+                    pass.hold(peerUuid = peerUuid, error = DirectMessageSyncError.Network(answer.error))
+
+                    resendScheduler.resendAfter(seconds = wait.inWholeSeconds)
+
+                    return Sendable.ANY
+                }
+
                 if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
 
                 directChannelDao.dropUpdate(update = update, dueAt = backedOff())
 
-                // A recipient the server knows nothing of, or a redeploy: neither is for the sync to report.
-                if (answer.error != NetworkError.NOT_FOUND) {
-                    pass.fail(error = DirectMessageSyncError.Network(answer.error))
-                }
+                if (!isNotFound) pass.fail(error = DirectMessageSyncError.Network(answer.error))
             }
 
             is ChannelCommitAnswer.Failed -> {
@@ -435,8 +503,9 @@ private enum class Sendable {
 /** What renewing the user's leaf in their channels came to in a pass, see [ChannelLeafRenewal]. */
 internal class ChannelUpdatePass(
     /**
-     * The peers an update of the user's is pending to, unanswered, or whose storing this device
-     * could not act on: nothing they sent is read until it is settled, see [DirectMessageSync].
+     * The peers an update of the user's is pending to, unanswered, its resend answered a plain `404`
+     * included, or whose storing this device could not act on: nothing they sent is read until it
+     * is settled, see [DirectMessageSync].
      */
     val held: Set<String> = emptySet(),
 
