@@ -132,7 +132,10 @@ class DirectChannelRepository(
      * refused in [mlsGroupId], see [message.DirectMessageSync]: only where the channel to them holds
      * that group or may come to, see [DirectChannelDao.mayHold], the alert shown once it holds it.
      * Any other group is one a deletion that failed left behind, a removal of theirs as a contact,
-     * say: [client] deletes it now, with an alert naming it, which nothing would ever show or settle.
+     * say, or that of a request crossing theirs, kept as its row went, see
+     * [database.data.local.entity.OutgoingContactRequestEntity], which seats them under a key no
+     * longer pinned: [client] deletes it now, with an alert naming it, which nothing would ever show
+     * or settle.
      * Under the peer's lock, which every change to the groups their channel names takes.
      */
     suspend fun keepAlertGroup(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray): Boolean =

@@ -73,8 +73,9 @@ import util.Result
  * everything after it from them stay on the server, unread, and the channel is not renewed, until
  * the user settles it, see [channel.ChannelKeyAlerts], or the channel drops the group it names, see
  * [KeyAlertDao.getAlertedPeerUuids]. Only in a group the channel holds, or may come to, that of a
- * contact request: one refused in any other, which a deletion that failed left, is settled unread,
- * nothing of it taken, and the group deleted, see [DirectChannelRepository.keepAlertGroup].
+ * contact request: one refused in any other, which a deletion that failed left or a crossed
+ * request kept, is settled unread, nothing of it taken, and the group deleted, see
+ * [DirectChannelRepository.keepAlertGroup].
  *
  * A channel changes epochs, each member renewing their own leaf in it, see [ChannelLeafRenewal]:
  * a peer's update is read as the rest is, and the user's own are made here too, once what their
