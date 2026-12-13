@@ -364,6 +364,42 @@ class GroupKeyAlertTest {
             assertEquals(listOf(GROUP), bobPass.removed.map { it.groupUuid })
         }
 
+    /**
+     * Alice and Carol both pinned Mallory's key for Bob, and both refuse his update. Alice removes
+     * him with a Commit the server stores in its place, reverting his: Carol's device, still in the
+     * epoch the update was built in, drops its alert, the Commit it was raised for gone, and reads
+     * Alice's, Bob removed.
+     */
+    @Test
+    fun `an alert whose Commit the creator's replacement reverted is dropped and the replacement read`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+            carol.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            bobDevice.renew()
+            aliceDevice.sync()
+            carolDevice.sync()
+
+            assertNotNull(aliceDevice.alerts[GROUP])
+            assertNotNull(carolDevice.alerts[GROUP])
+
+            val carolGroup = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+            assertNull(carolDevice.sync().failure)
+
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertEquals(2L, carolDevice.group().keyGeneration)
+            assertEquals(setOf(ALICE, CAROL), carol.rosterOf(mlsGroupId = carolGroup).memberUuids.toSet())
+            assertTrue(server.messagesTo(CAROL).isEmpty())
+            assertContentEquals(mallory.signaturePublicKey(), carol.pinnedSignatureKey(userUuid = BOB))
+
+            assertNull(aliceDevice.sync().failure)
+            assertContentEquals(aliceDevice.group().groupKey, carolDevice.group().groupKey)
+        }
+
     /** A Commit this device took, handed back as its acknowledgement was lost, is no replacement. */
     @Test
     fun `a Commit handed back after its acknowledgement was lost is not taken for a replacement`() = runBlocking<Unit> {
@@ -1007,8 +1043,9 @@ class GroupKeyAlertTest {
             readMemberNames = { Result.Success(Unit) },
             backUpMemberProfiles = { Result.Success(Unit) },
             handOutProfileKey = { Result.Success(Unit) },
-            keyAlertedGroups = { alerts.keys.toList() },
+            keyAlerts = { alerts.values.toList() },
             recordKeyAlert = { alert -> (alert.groupUuid !in alerts).also { if (it) alerts[alert.groupUuid] = alert } },
+            deleteKeyAlert = { alerts.remove(it) },
             takenCommit = { groupUuid, generation -> keysOf(groupUuid)[generation] },
             keepRejoinFloor = rejoinFloors::keepFor,
             forgetReplacedBranch = { groupUuid, epoch ->

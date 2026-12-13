@@ -247,7 +247,7 @@ class DatabaseMigrationTest {
             assertContentEquals(byteArrayOf(4, 4), key.groupKey)
             assertNull(key.commitMessageUuid)
             assertFalse(key.isOwnCommit)
-            assertTrue(database.keyAlertDao.getAlertedGroupUuids().isEmpty())
+            assertTrue(database.keyAlertDao.getGroupAlerts().map { it.groupUuid }.isEmpty())
 
             assertTrue(
                 database.keyAlertDao.recordGroupAlert(

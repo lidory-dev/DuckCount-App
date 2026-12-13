@@ -310,8 +310,8 @@ class GroupSyncPass(
  * [MemberProfileRepository.backUp], [handOutProfileKey] is [GroupProfileKeyDelivery.handOut],
  * [renewLeaf] is [GroupMembershipChanger.renewLeafUnderGroupsLock], [setLeafRenewalDue] is
  * [GroupDao.setLeafRenewalDueAt], [settleUnreleased] is [GroupMembershipSender.settleUnreleased],
- * [keyAlertedGroups] and [recordKeyAlert] are [KeyAlertDao.getAlertedGroupUuids] and
- * [KeyAlertDao.recordGroupAlert], [takenCommit] and [forgetReplacedBranch] are [GroupDao.getKey] and
+ * [keyAlerts], [recordKeyAlert] and [deleteKeyAlert] are [KeyAlertDao.getGroupAlerts],
+ * [KeyAlertDao.recordGroupAlert] and [KeyAlertDao.deleteGroupAlert], [takenCommit] and [forgetReplacedBranch] are [GroupDao.getKey] and
  * [GroupDao.forgetReplacedBranch], [keepRejoinFloor] is [RejoinFloors.keepFor],
  * [rebuildWakeList] is [WakeList.rebuild] and [now] is the time in milliseconds since the epoch, or
  * what a test stands in for any of them, as [resendScheduler] is for the scheduler bound on this
@@ -398,8 +398,9 @@ class GroupSync internal constructor(
     private val settleUnreleased: suspend (keyGenerations: Map<String, Long>) -> EmptyResult<GroupSyncError> = {
         Result.Success(Unit)
     },
-    private val keyAlertedGroups: suspend () -> List<String> = { emptyList() },
+    private val keyAlerts: suspend () -> List<GroupKeyAlertEntity> = { emptyList() },
     private val recordKeyAlert: suspend (alert: GroupKeyAlertEntity) -> Boolean = { true },
+    private val deleteKeyAlert: suspend (groupUuid: String) -> Unit = {},
     private val takenCommit: suspend (groupUuid: String, generation: Long) -> GroupKeyEntity? = { _, _ -> null },
     private val keepRejoinFloor: suspend (groupUuid: String, minEpoch: Long) -> Unit = { _, _ -> },
     private val forgetReplacedBranch: suspend (groupUuid: String, epoch: Long) -> Unit = { _, _ -> },
@@ -495,8 +496,9 @@ class GroupSync internal constructor(
             groupDao.setLeafRenewalDueAt(uuid = groupUuid, leafRenewalDueAt = dueAt)
         },
         settleUnreleased = groupMembershipSender::settleUnreleased,
-        keyAlertedGroups = keyAlertDao::getAlertedGroupUuids,
+        keyAlerts = keyAlertDao::getGroupAlerts,
         recordKeyAlert = keyAlertDao::recordGroupAlert,
+        deleteKeyAlert = keyAlertDao::deleteGroupAlert,
         takenCommit = groupDao::getKey,
         keepRejoinFloor = rejoinFloors::keepFor,
         forgetReplacedBranch = groupDao::forgetReplacedBranch,
@@ -791,8 +793,11 @@ class GroupSync internal constructor(
      * to [rejoin], which looks there for the Welcome of its creator adding the user back, until it
      * is rejoined, see [GroupRejoiner], which drops all of it on the server.
      *
-     * Nor is a group read while it waits on a key-change alert, see [GroupKeyAlertEntity], nor while
-     * a Commit of the user's to it waits on the server, see
+     * Nor is a group read while it waits on a key-change alert, see [GroupKeyAlertEntity], unless the
+     * server no longer lists the message holding the Commit it refused: the server reverted that
+     * Commit, for the creator's replacement of it, see [GroupKeyAlerts.reject], which this device,
+     * still in the epoch it was built in, reads then, the alert dropped, see [isRevertedUnder]. Nor
+     * while a Commit of the user's to it waits on the server, see
      * [GroupMembershipSender]: what its members post in the epoch the Commit takes it to, once the
      * server holds it, reads only once this device applied it too, and read before, it would be
      * refused for good, see [refusalOf]. It waits for a sync that settles the change, which the
@@ -813,12 +818,24 @@ class GroupSync internal constructor(
     ): GroupSyncError? {
         var failure: GroupSyncError? = null
 
-        val alerted = keyAlertedGroups().toSet()
+        val alerts = keyAlerts().associateBy { it.groupUuid }
 
         for (group in storedGroups().filterNot { it.isLeft }) {
             val mlsGroupId = group.mlsGroupId ?: continue
 
-            if (hasPendingChange(group.uuid) || group.uuid in alerted) {
+            val alert = alerts[group.uuid]
+
+            val isAlerted = alert != null && when (val reverted = isRevertedUnder(alert)) {
+                is Result.Success -> !reverted.data
+
+                is Result.Error -> {
+                    failure = failure ?: GroupSyncError.Network(reverted.error)
+
+                    true
+                }
+            }
+
+            if (hasPendingChange(group.uuid) || isAlerted) {
                 behind += group.uuid
 
                 continue
@@ -857,6 +874,26 @@ class GroupSync internal constructor(
         }
 
         return failure
+    }
+
+    /**
+     * Whether the Commit [alert] was raised for is one the server reverted, for its owner's
+     * replacement of it, see [GroupMembershipChanger.replaceUnderGroupsLock]: the message holding it,
+     * which this device left unacknowledged, is no longer among those waiting for the user in its
+     * group, the server having deleted it with the Commit. The alert is dropped then, for the group
+     * to be read from the epoch it stayed in, the replacement first, see [drainAll].
+     */
+    private suspend fun isRevertedUnder(alert: GroupKeyAlertEntity): Result<Boolean, NetworkError> {
+        val messages = when (val list = listMessages(alert.groupUuid)) {
+            is Result.Success -> list.data.messages
+            is Result.Error -> return list
+        }
+
+        if (messages.any { it.uuid == alert.messageUuid }) return Result.Success(false)
+
+        deleteKeyAlert(alert.groupUuid)
+
+        return Result.Success(true)
     }
 
     /**

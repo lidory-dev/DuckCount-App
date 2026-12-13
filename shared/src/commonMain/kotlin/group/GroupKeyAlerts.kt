@@ -157,7 +157,9 @@ sealed interface KeyAlertError : Error {
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
  *    the one refused, see [GroupMembershipChanger.replaceUnderGroupsLock]: every other member's
- *    device, which took the one replaced, rejoins the group then, see [GroupSync].
+ *    device, which took the one replaced, rejoins the group then, see [GroupSync], and one that
+ *    refused it too reads the replacement, its alert dropped once the server no longer lists the
+ *    Commit it was raised for.
  *
  * Under [withGroupsLock], as the group sync is, which reads and writes the same, but for leaving,
  * which takes it itself.

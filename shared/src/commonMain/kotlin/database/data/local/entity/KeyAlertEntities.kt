@@ -15,7 +15,9 @@ import androidx.room.PrimaryKey
  * found genuine, the group is rejoined under the new pin; found not, the user leaves the group, or,
  * its creator, removes the member. It goes too once the user confirms the member's key through
  * another alert naming them, the group read again then, the Commit taken under the new pin or
- * raising an alert anew. A log-out takes it, the group with it.
+ * raising an alert anew; and once the server no longer lists [messageUuid], having reverted the
+ * Commit for its creator's replacement, which the group reads then. A log-out takes it, the group
+ * with it.
  */
 @Entity
 class GroupKeyAlertEntity(

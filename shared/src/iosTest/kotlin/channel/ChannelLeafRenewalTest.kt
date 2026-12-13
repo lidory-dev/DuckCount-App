@@ -1046,7 +1046,7 @@ class ChannelLeafRenewalTest {
         assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber))
 
         assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
-        assertEquals(listOf(THIRD_GROUP), aliceDevice.database.keyAlertDao.getAlertedGroupUuids())
+        assertEquals(listOf(THIRD_GROUP), aliceDevice.database.keyAlertDao.getGroupAlerts().map { it.groupUuid })
     }
 
     /**
@@ -1072,7 +1072,7 @@ class ChannelLeafRenewalTest {
             aliceDevice.database.keyAlertDao.deleteOtherAlertsNaming(memberUuid = BOB, groupUuid = GROUP)
 
             assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
-            assertEquals(listOf(GROUP), aliceDevice.database.keyAlertDao.getAlertedGroupUuids())
+            assertEquals(listOf(GROUP), aliceDevice.database.keyAlertDao.getGroupAlerts().map { it.groupUuid })
 
             assertIs<Result.Success<Unit>>(aliceDevice.sync())
 

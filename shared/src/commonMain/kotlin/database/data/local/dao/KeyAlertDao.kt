@@ -31,9 +31,9 @@ interface KeyAlertDao {
     @Query("SELECT EXISTS (SELECT 1 FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid)")
     suspend fun hasGroupAlert(groupUuid: String): Boolean
 
-    /** Every group waiting on a key-change alert. */
-    @Query("SELECT groupUuid FROM GroupKeyAlertEntity")
-    suspend fun getAlertedGroupUuids(): List<String>
+    /** The alert of every group waiting on one. */
+    @Query("SELECT * FROM GroupKeyAlertEntity")
+    suspend fun getGroupAlerts(): List<GroupKeyAlertEntity>
 
     @Query("DELETE FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
     suspend fun deleteGroupAlert(groupUuid: String)
