@@ -45,15 +45,15 @@ import util.Result
  *
  * Nothing goes to a peer whose channel waits on a key-change alert, see
  * [DirectChannelError.KeyChanged]: as no group under an alert is written in, nothing is sealed to a
- * key the user has yet to verify.
+ * key the user has yet to verify. An alert naming a group the channel dropped holds nothing back,
+ * nothing being sealed in that group any more, see [KeyAlertDao.hasChannelAlert].
  *
  * [ensureChannel] and [noteWelcomeAttached] are [DirectChannelRepository.ensureChannel] and
- * [DirectChannelRepository.noteWelcomeAttached], [hasKeyAlert] is whether
- * [KeyAlertDao.getChannelAlert] finds one, [encrypt] opens the user's MLS client and
- * encrypts with it, see [encryptIn], [post] and [postCommit] are [DirectMessageApi.sendDirectMessage]
- * and [DirectMessageApi.sendChannelCommit], [listWaiting] is [DirectMessageApi.getDirectMessages]
- * and [receiveAccountDeletion] is [ContactRepository.receiveAccountDeletion], or what a test stands
- * in for any of them.
+ * [DirectChannelRepository.noteWelcomeAttached], [hasKeyAlert] is [KeyAlertDao.hasChannelAlert],
+ * [encrypt] opens the user's MLS client and encrypts with it, see [encryptIn], [post] and
+ * [postCommit] are [DirectMessageApi.sendDirectMessage] and [DirectMessageApi.sendChannelCommit],
+ * [listWaiting] is [DirectMessageApi.getDirectMessages] and [receiveAccountDeletion] is
+ * [ContactRepository.receiveAccountDeletion], or what a test stands in for any of them.
  */
 class DirectMessageSender internal constructor(
     private val ensureChannel: suspend (peerUuid: String) -> Result<DirectChannel, DirectChannelError>,
@@ -74,7 +74,7 @@ class DirectMessageSender internal constructor(
     ) : this(
         ensureChannel = directChannelRepository::ensureChannel,
         noteWelcomeAttached = directChannelRepository::noteWelcomeAttached,
-        hasKeyAlert = { peerUuid -> keyAlertDao.getChannelAlert(peerUuid = peerUuid) != null },
+        hasKeyAlert = keyAlertDao::hasChannelAlert,
         encrypt = { mlsGroupId, payload ->
             encryptIn(mlsIdentityRepository = mlsIdentityRepository, mlsGroupId = mlsGroupId, payload = payload)
         },

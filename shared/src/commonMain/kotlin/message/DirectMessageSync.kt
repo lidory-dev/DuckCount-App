@@ -71,7 +71,8 @@ import util.Result
  * A peer's update refused for their leaf holding another key than the one this device pinned for
  * them is a key-change alert, see [database.data.local.entity.ChannelKeyAlertEntity]: it and
  * everything after it from them stay on the server, unread, and the channel is not renewed, until
- * the user settles it, see [channel.ChannelKeyAlerts].
+ * the user settles it, see [channel.ChannelKeyAlerts], or the channel drops the group it names, see
+ * [KeyAlertDao.getAlertedPeerUuids].
  *
  * A channel changes epochs, each member renewing their own leaf in it, see [ChannelLeafRenewal]:
  * a peer's update is read as the rest is, and the user's own are made here too, once what their

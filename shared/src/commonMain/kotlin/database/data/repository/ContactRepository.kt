@@ -819,7 +819,7 @@ class ContactRepository(
             // The channel row stays, emptied: the two of them may still owe each other money,
             // and a one-time expense they share is opened with a key only the other one has.
             // What goes is the MLS state, which has no use until a new group is built, and the
-            // key-change alert naming it, which would hold every message to them back for good.
+            // key-change alert naming it, which nothing could settle any more.
             directChannelDao.forgetRemoved(peerUuid = userUuid)
 
             val held = listOfNotNull(channel?.mlsGroupId, channel?.previousMlsGroupId, channel?.olderMlsGroupId)

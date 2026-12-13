@@ -1171,6 +1171,42 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * Alice removed Bob as a contact as her device read his update refused for her pin: the alert is
+     * recorded once the channel's groups were dropped, naming one it no longer holds. It holds
+     * nothing back: Bob's next channel is read, and what Alice owes him goes out there.
+     */
+    @Test
+    fun `an alert naming a group the channel dropped holds nothing back`() = runBlocking<Unit> {
+        now = nowEpochMilliseconds() + 1.minutes.inWholeMilliseconds
+
+        aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+        aliceDevice.database.directChannelDao.forgetRemoved(peerUuid = BOB)
+        aliceDevice.database.keyAlertDao.recordChannelAlert(
+            ChannelKeyAlertEntity(
+                peerUuid = BOB,
+                mlsGroupId = channel,
+                epoch = firstEpoch,
+                messageUuid = "update",
+                pinnedAtAlert = mallory.signaturePublicKey(),
+            ),
+        )
+
+        val rebuilt = rebuildForAlice(isLastResort = false)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf("rebuilt"), aliceDevice.offered)
+        assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+
+        val owed = "Alice's profile key".encodeToByteArray()
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sender.send(recipientUserUuid = BOB, payload = owed))
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertEquals(listOf("Alice's profile key"), bobDevice.offered)
+    }
+
+    /**
      * The vault refuses the pin Alice's confirmation of Bob's key replaces there first: nothing
      * changed, her phone pinning Mallory's key still, and the alert holding his messages stays.
      */
@@ -1461,7 +1497,7 @@ class ChannelLeafRenewalTest {
                     ?: Result.Error(DirectChannelError.Unreachable)
             },
             noteWelcomeAttached = {},
-            hasKeyAlert = { peerUuid -> database.keyAlertDao.getChannelAlert(peerUuid = peerUuid) != null },
+            hasKeyAlert = database.keyAlertDao::hasChannelAlert,
             encrypt = { mlsGroupId, payload ->
                 Result.Success(client.encryptApplicationMessage(mlsGroupId = mlsGroupId, payload = payload))
             },

@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import database.data.local.entity.ChannelKeyAlertEntity
+import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.GroupKeyAlertEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -38,11 +39,38 @@ interface KeyAlertDao {
     @Query("DELETE FROM GroupKeyAlertEntity WHERE groupUuid = :groupUuid")
     suspend fun deleteGroupAlert(groupUuid: String)
 
-    /** Records [alert], unless the channel to its peer has one already. Returns whether it was recorded. */
-    suspend fun recordChannelAlert(alert: ChannelKeyAlertEntity): Boolean = insertChannelAlert(alert) != -1L
+    /**
+     * Records [alert], unless the channel to its peer has one already, which stays as it was, but for
+     * one naming no group the channel holds any more, see [hasChannelAlert], which gives way to
+     * [alert] when the channel holds [alert]'s group. Returns whether it was recorded.
+     */
+    @Transaction
+    suspend fun recordChannelAlert(alert: ChannelKeyAlertEntity): Boolean {
+        if (isChannelGroup(peerUuid = alert.peerUuid, mlsGroupId = alert.mlsGroupId)) {
+            deleteOrphanedChannelAlert(peerUuid = alert.peerUuid)
+        }
+
+        return insertChannelAlert(alert) != -1L
+    }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertChannelAlert(alert: ChannelKeyAlertEntity): Long
+
+    /** Whether [mlsGroupId] is one of the groups the channel to [peerUuid] holds, see [DirectChannelEntity]. */
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM DirectChannelEntity
+        WHERE peerUuid = :peerUuid AND :mlsGroupId IN (mlsGroupId, previousMlsGroupId, olderMlsGroupId))""",
+    )
+    suspend fun isChannelGroup(peerUuid: String, mlsGroupId: ByteArray): Boolean
+
+    /** Deletes the alert of the channel to [peerUuid] when it names no group the channel holds, see [hasChannelAlert]. */
+    @Query(
+        """DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid AND NOT EXISTS (
+            SELECT 1 FROM DirectChannelEntity AS c WHERE c.peerUuid = ChannelKeyAlertEntity.peerUuid
+            AND ChannelKeyAlertEntity.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)
+        )""",
+    )
+    suspend fun deleteOrphanedChannelAlert(peerUuid: String)
 
     @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
     suspend fun getChannelAlert(peerUuid: String): ChannelKeyAlertEntity?
@@ -50,8 +78,23 @@ interface KeyAlertDao {
     @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
     fun getChannelAlertAsFlow(peerUuid: String): Flow<ChannelKeyAlertEntity?>
 
-    /** Every peer whose channel waits on a key-change alert, see [ChannelKeyAlertEntity]. */
-    @Query("SELECT peerUuid FROM ChannelKeyAlertEntity")
+    /**
+     * Whether the channel to [peerUuid] waits on a key-change alert, see [ChannelKeyAlertEntity]: one
+     * naming a group the channel holds, its own or one of the two it keeps before it. One naming
+     * none of them, recorded as the peer was removed as a contact, say, holds nothing back: the
+     * channel sends nothing in that group any more.
+     */
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
+        WHERE a.peerUuid = :peerUuid AND a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId))""",
+    )
+    suspend fun hasChannelAlert(peerUuid: String): Boolean
+
+    /** Every peer whose channel waits on a key-change alert, see [hasChannelAlert]. */
+    @Query(
+        """SELECT a.peerUuid FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
+        WHERE a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)""",
+    )
     suspend fun getAlertedPeerUuids(): List<String>
 
     @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
