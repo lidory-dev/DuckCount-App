@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import message.ResendScheduler
 import mls.MlsIdentityError
 import mls.MlsIdentityRepository
 import mls.deleteGroupOf
@@ -65,11 +66,12 @@ sealed interface KeyToVerify {
      * The key the group, or the channel, holds for [memberUuid] is the one this device pins for them
      * now, though not the one it pinned when the alert was raised: the user verified it since,
      * settling this alert, which something kept from finishing, or another one naming them. So is a
-     * group whose key can no longer be read, see [NothingToVerify], its MLS state deleted by a
-     * settling of this alert cut short, say, once this device pins another key for them than it did
-     * then, see [GroupKeyAlertEntity.pinnedAtAlert]: a key the user verified since, which the rejoin
-     * holds their leaf to. There are no new digits to compare, and the user settles the alert as they
-     * did, see [GroupKeyAlerts.finish].
+     * group whose key can no longer be read, see [NothingToVerify], once this device pins another
+     * key for them than it did then, see [GroupKeyAlertEntity.pinnedAtAlert]: a key the user verified
+     * since. There are no new digits to compare, and the user settles the alert, see
+     * [GroupKeyAlerts.finish]: where its MLS state is gone, deleted by a settling of this alert cut
+     * short, say, the group is rejoined, the member's leaf held to that key; held still, it reads the
+     * refused Commit again, taken under that key or raising a fresh alert.
      */
     data class Trusted(val memberUuid: String) : KeyToVerify
 
@@ -170,7 +172,9 @@ sealed interface KeyAlertError : Error {
  *    pin; and any other group whose tree still holds the key cleared raises the same alert at that
  *    member's next Commit there. A key the device pins already, though it did not as the Commit was
  *    refused, is settled the same way, without digits, see [finish], and so is a group whose key can
- *    no longer be read once the device pins another key for the member than it did then.
+ *    no longer be read once the device pins another key for the member than it did then, where its
+ *    MLS state is gone. One still held reads the refused Commit again instead, taken under that key
+ *    or raising a fresh alert.
  * 4. They do not, see [reject]: somebody stands between the two users, and the pin stays. The user
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
@@ -192,7 +196,8 @@ sealed interface KeyAlertError : Error {
  * [RejoinFloors.keepFor], [readmitInVault] is [MemberProfileRepository.readmit], [forgetForRejoin]
  * is [GroupDao.forgetForRejoin], [leave] is
  * [GroupLeaver.leave] and [removeMember] is [GroupMembershipChanger.replaceUnderGroupsLock], or what
- * a test stands in for any of them.
+ * a test stands in for any of them. [resendScheduler] books the sync that reads a group again, see
+ * [finish].
  */
 class GroupKeyAlerts internal constructor(
     private val userUuid: () -> String?,
@@ -222,6 +227,7 @@ class GroupKeyAlerts internal constructor(
         groupUuid: String,
         userUuids: Set<String>,
     ) -> Result<MembershipChangeOutcome, GroupMembershipError>,
+    private val resendScheduler: ResendScheduler,
 ) {
     constructor(
         keyAlertDao: KeyAlertDao,
@@ -235,6 +241,7 @@ class GroupKeyAlerts internal constructor(
         memberProfileRepository: MemberProfileRepository,
         groupLeaver: GroupLeaver,
         groupMembershipChanger: GroupMembershipChanger,
+        resendScheduler: ResendScheduler,
     ) : this(
         userUuid = ::getAuthenticatedUserUuid,
         alert = keyAlertDao::getGroupAlert,
@@ -258,6 +265,7 @@ class GroupKeyAlerts internal constructor(
         forgetForRejoin = groupDao::forgetForRejoin,
         leave = groupLeaver::leave,
         removeMember = groupMembershipChanger::replaceUnderGroupsLock,
+        resendScheduler = resendScheduler,
     )
 
     /** The key-change alert of the group [groupUuid], or null while it has none, again whenever that changes. */
@@ -340,9 +348,10 @@ class GroupKeyAlerts internal constructor(
      * for the user to confirm again, which finishes it, or to finish, see [KeyToVerify.Trusted]: the
      * key the group holds being pinned by then, its safety number is the one the user compared. The
      * next sync rejoins the group, which the caller runs, and so does a request for a GroupInfo that
-     * failed. A group whose key can no longer be read, its MLS state deleted by such a confirmation
-     * already, say, is rejoined with no digits to compare once the pin is no longer the one of the
-     * alert, see [KeyToVerify.Trusted], and refused otherwise.
+     * failed. A group whose key can no longer be read is settled as [finish] settles it: once the pin
+     * is no longer the one of the alert, see [KeyToVerify.Trusted], rejoined with no digits to compare
+     * where its MLS state is gone, deleted by such a confirmation already, say, and read again from
+     * the refused Commit where it is still held; refused otherwise.
      */
     suspend fun confirm(groupUuid: String, safetyNumber: String): EmptyResult<KeyAlertError> = unlessLocked {
         withGroupsLock {
@@ -355,11 +364,7 @@ class GroupKeyAlerts internal constructor(
 
             val read = when (val reading = keyOf(held = held, asks = false)) {
                 is Result.Success -> when (val data = reading.data) {
-                    is KeyRead.Unread -> return@withGroupsLock if (data.isRepinnedSince(held.alert)) {
-                        rejoin(held = held)
-                    } else {
-                        Result.Error(KeyAlertError.NothingToVerify)
-                    }
+                    is KeyRead.Unread -> return@withGroupsLock settleUnread(held = held, read = data)
 
                     else -> (data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
                         ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
@@ -394,11 +399,13 @@ class GroupKeyAlerts internal constructor(
 
     /**
      * Settles the alert of the group [groupUuid] whose key this device pins already, though it did
-     * not as the Commit was refused, or whose key can no longer be read once this device pins another
-     * key for the member than it did then, see [KeyToVerify.Trusted], as [confirm] does once the key
-     * is pinned, without digits. Refused when the key the group holds is not pinned, see
-     * [KeyAlertError.KeyChanged], or was pinned as the Commit was refused, or none can be read and
-     * the pin is the one of then, see [KeyToVerify.NothingToVerify].
+     * not as the Commit was refused, see [KeyToVerify.Trusted], as [confirm] does once the key is
+     * pinned, without digits. One whose key can no longer be read, once this device pins another key
+     * for the member than it did then, is rejoined where its MLS state is gone; still held, its alert
+     * goes and a sync is booked at once, which reads the refused Commit again, taken under the key
+     * pinned now or raising a fresh alert. Refused when the key the group holds is not pinned,
+     * see [KeyAlertError.KeyChanged], or was pinned as the Commit was refused, or none can be read
+     * and the pin is the one of then, see [KeyToVerify.NothingToVerify].
      */
     suspend fun finish(groupUuid: String): EmptyResult<KeyAlertError> = unlessLocked {
         withGroupsLock {
@@ -409,11 +416,7 @@ class GroupKeyAlerts internal constructor(
 
             val read = when (val reading = keyOf(held = held, asks = false)) {
                 is Result.Success -> when (val data = reading.data) {
-                    is KeyRead.Unread -> return@withGroupsLock if (data.isRepinnedSince(held.alert)) {
-                        rejoin(held = held)
-                    } else {
-                        Result.Error(KeyAlertError.NothingToVerify)
-                    }
+                    is KeyRead.Unread -> return@withGroupsLock settleUnread(held = held, read = data)
 
                     else -> (data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
                         ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
@@ -462,13 +465,33 @@ class GroupKeyAlerts internal constructor(
     }
 
     /**
+     * Settles the alert of [held], whose key [read] could not read, once this device pins another key
+     * for the member than it did as the Commit was refused, see [KeyToVerify.Trusted]: a group whose
+     * MLS state is gone is rejoined, see [rejoin]. One still held has the alert go, and a sync booked
+     * at once, which reads the refused Commit again: taken where it holds the member under the key
+     * pinned now, a fresh alert recording that key otherwise. Refused while the pin is the one of
+     * then, see [KeyToVerify.NothingToVerify]. Under [withGroupsLock].
+     */
+    private suspend fun settleUnread(held: HeldAlert, read: KeyRead.Unread): EmptyResult<KeyAlertError> {
+        if (!read.isRepinnedSince(held.alert)) return Result.Error(KeyAlertError.NothingToVerify)
+
+        if (read.isStateGone) return rejoin(held = held)
+
+        deleteAlert(held.group.uuid)
+
+        resendScheduler.resendAfter(seconds = 0)
+
+        return Result.Success(Unit)
+    }
+
+    /**
      * Has the group of [held], whose alert's member this device pins the key the group holds for
-     * now, rejoined, see [GroupKeyAlerts]: every other alert naming the member goes, the vault's
-     * rejoin record holds the rejoin against them no more, the rejoin floor is kept past the refused
-     * Commit's epoch, without them among the members removed, the MLS state deleted and forgotten,
-     * the alert with it, and a GroupInfo asked for. Each step is one a settling cut short after it
-     * takes again: the floor is only ever raised, and a state deleted already stays so. Under
-     * [withGroupsLock].
+     * now, or, its MLS state gone, another key than as the Commit was refused, rejoined, see
+     * [GroupKeyAlerts]: every other alert naming the member goes, the vault's rejoin record holds the
+     * rejoin against them no more, the rejoin floor is kept past the refused Commit's epoch, without
+     * them among the members removed, the MLS state deleted and forgotten, the alert with it, and a
+     * GroupInfo asked for. Each step is one a settling cut short after it takes again: the floor is
+     * only ever raised, and a state deleted already stays so. Under [withGroupsLock].
      */
     private suspend fun rejoin(held: HeldAlert): EmptyResult<KeyAlertError> {
         val groupUuid = held.group.uuid
@@ -540,7 +563,7 @@ class GroupKeyAlerts internal constructor(
         val members = try {
             held.client.rosterOf(mlsGroupId = held.mlsGroupId).members
         } catch (_: MlsException.GroupNotFound) {
-            return Result.Success(KeyRead.Unread(pinned = pinned))
+            return Result.Success(KeyRead.Unread(pinned = pinned, isStateGone = true))
         } catch (_: MlsException) {
             return Result.Error(KeyAlertError.Storage)
         }
@@ -585,7 +608,9 @@ class GroupKeyAlerts internal constructor(
         }
 
         // The server serves GroupInfos of the epoch the group is in alone.
-        if (serverEpoch == null || serverEpoch != epoch) return Result.Success(KeyRead.Unread(pinned = pinned))
+        if (serverEpoch == null || serverEpoch != epoch) {
+            return Result.Success(KeyRead.Unread(pinned = pinned, isStateGone = false))
+        }
 
         if (asks) {
             requestRejoin(held.group.uuid).let { if (it is Result.Error) return Result.Error(KeyAlertError.Network(it.error)) }
@@ -636,11 +661,11 @@ private sealed interface KeyRead {
 
     /**
      * No key can be read: no GroupInfo of the epoch the refused Commit makes can be had any more, or
-     * the group's MLS state is gone, though the database names it still, a settling of the alert
-     * having deleted it and stopped before it forgot it, see [GroupKeyAlerts.rejoin]. This device
-     * pins [pinned] for the member.
+     * the group's MLS state is gone, [isStateGone], though the database names it still, a settling
+     * of the alert having deleted it and stopped before it forgot it, see [GroupKeyAlerts.rejoin].
+     * This device pins [pinned] for the member.
      */
-    class Unread(val pinned: ByteArray?) : KeyRead {
+    class Unread(val pinned: ByteArray?, val isStateGone: Boolean) : KeyRead {
 
         /**
          * Whether [pinned] is a key, other than the one this device pinned as [alert]'s Commit was

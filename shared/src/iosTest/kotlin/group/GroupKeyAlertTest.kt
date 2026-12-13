@@ -368,11 +368,12 @@ class GroupKeyAlertTest {
     /**
      * Carol pinned Mallory's key for Dave, whom Alice seats, and the group moved past the epoch that
      * makes: no key can be read. She pins Dave's own key since, through another alert naming him, say,
-     * cut short before it dropped this one: finishing this one, with no digits to compare, rejoins the
-     * group, Dave in it under the key pinned, rather than send her away.
+     * cut short before it dropped this one: finishing this one, with no digits to compare, drops it
+     * and books a sync, which reads Alice's Commit again, Dave seated under the key pinned, and Bob's
+     * after it, rather than send her away or rejoin the group.
      */
     @Test
-    fun `a group moved past a seating Commit is rejoined once the member's key was pinned anew since`() =
+    fun `a group moved past a seating Commit reads it again once the member's key was pinned anew since`() =
         runBlocking<Unit> {
             carol.pinInstead(userUuid = DAVE, signatureKey = mallory.signaturePublicKey())
             carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
@@ -386,23 +387,134 @@ class GroupKeyAlertTest {
 
             carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
 
+            val carolGroup = assertNotNull(carolDevice.group().mlsGroupId)
+            val booked = carolDevice.resends.seconds.size
+
             assertEquals(KeyToVerify.Trusted(memberUuid = DAVE), carolDevice.keyToVerify())
             assertEquals(Result.Success(Unit), carolDevice.finish())
 
             assertTrue(carolDevice.alerts.isEmpty())
-            assertNull(carolDevice.group().mlsGroupId)
-            assertEquals(listOf(GROUP to DAVE), carolDevice.readmitted)
-            assertTrue(CAROL in server.requests)
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertTrue(carolDevice.readmitted.isEmpty())
+            assertTrue(CAROL !in server.requested)
+            assertEquals(listOf(0L), carolDevice.resends.seconds.drop(booked))
 
-            // Bob publishes the GroupInfo asked for, and Carol rejoins from it.
-            assertNull(bobDevice.sync().failure)
             assertNull(carolDevice.sync().failure)
 
-            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
-
-            assertEquals(4L, carol.rosterOf(mlsGroupId = rejoined).epoch)
-            assertTrue(DAVE in carol.rosterOf(mlsGroupId = rejoined).memberUuids)
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertEquals(3L, carolDevice.group().keyGeneration)
+            assertTrue(DAVE in carol.rosterOf(mlsGroupId = carolGroup).memberUuids)
+            assertTrue(server.messagesTo(CAROL).isEmpty())
         }
+
+    /**
+     * Carol pinned Mallory's key for Dave, whom Alice seats under yet another key, and the group moved
+     * past the epoch that makes. Carol pins Dave's own key since, through another alert naming him:
+     * finishing this one reads Alice's Commit again, which holds Dave under neither, and raises the
+     * alert anew, recording the key pinned now, the group kept. There is nothing to verify then, the
+     * pin staying, rather than a rejoin no GroupInfo would let through.
+     */
+    @Test
+    fun `a group moved past a Commit seating a key other than the one pinned since raises the alert anew`() =
+        runBlocking<Unit> {
+            val impostor = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
+
+            carol.pinInstead(userUuid = DAVE, signatureKey = mallory.signaturePublicKey())
+            carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+            aliceSeatsDave(daveClient = impostor)
+            carolDevice.sync()
+            bobDevice.sync()
+            bobDevice.renew()
+
+            val seating = assertNotNull(carolDevice.alerts[GROUP]).messageUuid
+
+            carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
+
+            val carolGroup = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(KeyToVerify.Trusted(memberUuid = DAVE), carolDevice.keyToVerify())
+            assertEquals(Result.Success(Unit), carolDevice.finish())
+            assertTrue(CAROL !in server.requested)
+
+            assertNull(carolDevice.sync().failure)
+
+            val alert = assertNotNull(carolDevice.alerts[GROUP])
+
+            assertEquals(seating, alert.messageUuid)
+            assertContentEquals(dave.signaturePublicKey(), alert.pinnedAtAlert)
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertEquals(FIRST_KEY_GENERATION, carolDevice.group().keyGeneration)
+            assertEquals(KeyToVerify.NothingToVerify, carolDevice.keyToVerify())
+            assertTrue(CAROL !in server.requested)
+        }
+
+    /**
+     * Carol compared Dave's key, read from a GroupInfo Bob published of the epoch Alice's Commit
+     * seating him makes. Before she confirms it, Bob's update takes the group past that epoch, and
+     * she pins Dave's key through another alert naming him: confirming this one, no key read any
+     * more, settles it as finishing does, the Commit read again, rather than rejoin the group.
+     */
+    @Test
+    fun `a key confirmed once the group moved past and the pin moved has the Commit read again`() =
+        runBlocking<Unit> {
+            carol.pinInstead(userUuid = DAVE, signatureKey = mallory.signaturePublicKey())
+            carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+            aliceSeatsDave()
+            carolDevice.sync()
+
+            assertEquals(KeyToVerify.Waiting, carolDevice.keyToVerify())
+            assertNull(bobDevice.sync().failure)
+
+            val found = assertIs<KeyToVerify.Found>(carolDevice.keyToVerify())
+
+            bobDevice.renew()
+            carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
+
+            val carolGroup = assertNotNull(carolDevice.group().mlsGroupId)
+            val requested = server.requested.count { it == CAROL }
+
+            assertEquals(Result.Success(Unit), carolDevice.confirm(safetyNumber = found.safetyNumber))
+
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertEquals(requested, server.requested.count { it == CAROL })
+
+            assertNull(carolDevice.sync().failure)
+            assertEquals(3L, carolDevice.group().keyGeneration)
+            assertTrue(DAVE in carol.rosterOf(mlsGroupId = carolGroup).memberUuids)
+        }
+
+    /**
+     * Alice's confirmation of Bob's key stops once the group's MLS state is deleted, before the group
+     * is forgotten: finishing it, with no digits, the pin moved since the alert, has the group rejoined.
+     */
+    @Test
+    fun `a settling cut short once the group's state was deleted is finished without digits`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+        carolDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        aliceDevice.stopsAsGroupIsForgotten = true
+
+        assertEquals(Result.Error(KeyAlertError.DeviceLocked), aliceDevice.confirm(safetyNumber = found.safetyNumber))
+        assertEquals(KeyToVerify.Trusted(memberUuid = BOB), aliceDevice.keyToVerify())
+        assertEquals(Result.Success(Unit), aliceDevice.finish())
+
+        assertTrue(aliceDevice.alerts.isEmpty())
+        assertNull(aliceDevice.group().mlsGroupId)
+        assertTrue(ALICE in server.requests)
+
+        carolDevice.sync()
+        assertNull(aliceDevice.sync().failure)
+        assertEquals(3L, aliceDevice.group().keyGeneration)
+    }
 
     /** Carol found Bob's key not genuine: the pin stays, and she leaves the group. */
     @Test
@@ -1657,6 +1769,7 @@ class GroupKeyAlertTest {
             },
             leave = leaver::leave,
             removeMember = changer::replaceUnderGroupsLock,
+            resendScheduler = resends,
         )
 
         suspend fun sync(): GroupSyncPass = groupSync.sync(contactsTakenIn = true)

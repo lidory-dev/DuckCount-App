@@ -19,13 +19,16 @@ interface GroupKeyAlertCallBacks {
 
     /**
      * Settles the alert of the group [groupUuid] as the user compared [safetyNumber] with the
-     * member: their key is trusted from then on, and the group rejoined under it.
+     * member: their key is trusted from then on, and the group rejoined under it, or, should no key
+     * be read any more by then, settled as [finishKey] settles it.
      */
     suspend fun confirmKey(groupUuid: String, safetyNumber: String): KeyChangeOutcome
 
     /**
      * Settles the alert of the group [groupUuid] whose member the user verified a new key for since,
-     * see [app.lidory.duckcount.android.ui.composable.KeyChangeCheck.Trusted], as [confirmKey] does.
+     * see [app.lidory.duckcount.android.ui.composable.KeyChangeCheck.Trusted]: the group is rejoined
+     * under that key, as [confirmKey] has it, or, while this phone holds it still with no key to
+     * read, reads the change the alert was raised for again.
      */
     suspend fun finishKey(groupUuid: String): KeyChangeOutcome
 

@@ -199,7 +199,8 @@ class GroupManagement(
 
     /**
      * Settles the alert of the group [groupUuid] as the user compared [safetyNumber] with the member,
-     * see [GroupKeyAlerts.confirm], then syncs, which rejoins the group: null once settled.
+     * see [GroupKeyAlerts.confirm], then syncs, which rejoins the group, or reads the change the
+     * alert was raised for again, see [GroupKeyAlerts.finish]: null once settled.
      */
     suspend fun confirmKey(groupUuid: String, safetyNumber: String): KeyChangeFailure? =
         guarded("confirmKey", KeyChangeFailure.UNKNOWN) {
@@ -209,7 +210,8 @@ class GroupManagement(
 
     /**
      * Settles the alert of the group [groupUuid] whose member the user verified a new key for since,
-     * see [GroupKeyAlerts.finish], then syncs, which rejoins the group: null once settled.
+     * see [GroupKeyAlerts.finish], then syncs, which rejoins the group, or reads the change the alert
+     * was raised for again: null once settled.
      */
     suspend fun finishKey(groupUuid: String): KeyChangeFailure? =
         guarded("finishKey", KeyChangeFailure.UNKNOWN) {

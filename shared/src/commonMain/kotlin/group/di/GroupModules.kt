@@ -238,6 +238,7 @@ val groupModule = module {
             memberProfileRepository = get(),
             groupLeaver = get(),
             groupMembershipChanger = get(),
+            resendScheduler = get(),
         )
     }
 

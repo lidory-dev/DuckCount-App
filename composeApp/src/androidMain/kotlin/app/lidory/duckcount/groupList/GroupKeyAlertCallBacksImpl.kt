@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.map
 /**
  * The key-change alerts of the user's groups, see [GroupKeyAlerts]: once one is settled the groups
  * are synced, see [GroupListCallBacks.refreshGroups], which rejoins a group whose key was found
- * genuine, or takes in the creator's removal of the member.
+ * genuine, or reads again the change of one finished with no key to read, or takes in the creator's
+ * removal of the member.
  */
 class GroupKeyAlertCallBacksImpl(
     private val groupKeyAlerts: GroupKeyAlerts,
