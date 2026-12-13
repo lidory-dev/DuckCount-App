@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import mls.MlsIdentityError
 import mls.MlsIdentityRepository
 import mls.deleteGroupOf
+import mls.holdsGroup
 import mls.inspectGroupInfoOf
 import mls.isRetryable
 import mls.pinnedSignatureKeyFor
@@ -84,7 +85,8 @@ sealed interface KeyToVerify {
      * key, which no member takes; or none can be read, no GroupInfo of the epoch the refused Commit
      * makes being had any more, the group having moved past it, or the group's MLS state being gone,
      * while this device pins for the member the key it pinned then, or none, see [Trusted]. The pin
-     * stays: the user leaves the group, or its creator removes the member, see [GroupKeyAlerts.reject].
+     * stays: the user leaves the group, or its creator removes the member, see [GroupKeyAlerts.reject],
+     * which a creator whose device lost the group's MLS state cannot.
      */
     data object NothingToVerify : KeyToVerify
 }
@@ -431,7 +433,8 @@ class GroupKeyAlerts internal constructor(
      * to verify, see [KeyToVerify.NothingToVerify]: the pin stays, and the user leaves the group, or,
      * its creator, removes the member, see [GroupKeyAlerts], which reverts the refused Commit and
      * every one after it, and loses what the other members wrote since. The alert goes once that is
-     * done.
+     * done. The removal is built in the group's MLS state: a creator whose device lost it, though the
+     * database still names it, is answered [KeyAlertError.Storage], and the alert stays.
      */
     suspend fun reject(groupUuid: String): EmptyResult<KeyAlertError> = unlessLocked {
         val selfUuid = userUuid() ?: return@unlessLocked Result.Error(KeyAlertError.NoSession)
@@ -446,6 +449,11 @@ class GroupKeyAlerts internal constructor(
         }
 
         withGroupsLock {
+            when (val lost = isStateLost(group = held)) {
+                is Result.Success -> if (lost.data) return@withGroupsLock Result.Error(KeyAlertError.Storage)
+                is Result.Error -> return@withGroupsLock lost
+            }
+
             when (val removal = removeMember(groupUuid, setOf(alert.memberUuid))) {
                 is Result.Success -> Result.Success(deleteAlert(groupUuid))
                 is Result.Error -> Result.Error(KeyAlertError.Membership(removal.error))
@@ -486,6 +494,16 @@ class GroupKeyAlerts internal constructor(
         requestRejoin(groupUuid)
 
         return Result.Success(Unit)
+    }
+
+    /** Whether the library lost the MLS state of [group], which the database names, or why that could not be told. */
+    private suspend fun isStateLost(group: GroupEntity): Result<Boolean, KeyAlertError> {
+        val mlsGroupId = group.mlsGroupId ?: return Result.Success(false)
+
+        return when (val opened = client()) {
+            is Result.Success -> Result.Success(!opened.data.holdsGroup(mlsGroupId = mlsGroupId))
+            is Result.Error -> Result.Error(KeyAlertError.Identity(opened.error))
+        }
     }
 
     /** The alert of the group [groupUuid] with what reading its key takes, or why there is none to read. */

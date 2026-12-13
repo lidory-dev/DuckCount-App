@@ -846,6 +846,28 @@ class GroupKeyAlertTest {
     }
 
     /**
+     * Alice's MLS store lost the group her database still names, the pin the one of the alert:
+     * removing Bob, which is built in that state, cannot be done. She is told her phone failed,
+     * not that the server could not be reached, and nothing changed.
+     */
+    @Test
+    fun `a creator whose state of the group is gone is told the removal failed on the phone`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+
+        alice.deleteGroupOf(mlsGroupId = creation.mlsGroupId)
+
+        assertEquals(KeyToVerify.NothingToVerify, aliceDevice.keyToVerify())
+        assertEquals(Result.Error(KeyAlertError.Storage), aliceDevice.reject())
+
+        assertNotNull(aliceDevice.alerts[GROUP])
+        assertTrue(server.replacements.isEmpty())
+        assertEquals(listOf(ALICE, BOB, CAROL), server.members)
+    }
+
+    /**
      * Carol took Bob's update before version 6 recorded which message each key came from: Alice's
      * removal of Bob, which reverts it, is told from it by the links the server lists for the epoch
      * it makes, none of which opens under the key Carol holds of it, and Carol rejoins the group.
