@@ -51,7 +51,9 @@ data class ChannelKeyAlert(
  * to be read again under the new pin. A key the device pins already, though it did not as the update
  * was refused, is settled the same way, without digits, see [finish]. Found not,
  * see [reject], the pin stays, the channel is deleted, see [DirectChannelRepository.forget], and the
- * peer is blocked, see [IdentityConflictEntity]: somebody stands between the two users.
+ * peer is blocked, see [IdentityConflictEntity]: somebody stands between the two users. An alert
+ * naming no group the channel holds any more counts as none, see [KeyAlertDao.getChannelAlert]: it
+ * holds nothing back, so there is nothing to show or settle.
  *
  * [alert], [alertAsFlow] and [deleteAlerts] are [KeyAlertDao.getChannelAlert],
  * [KeyAlertDao.getChannelAlertAsFlow] and [KeyAlertDao.deleteAlertsNaming], [displayName] is

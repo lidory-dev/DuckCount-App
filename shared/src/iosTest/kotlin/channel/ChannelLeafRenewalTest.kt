@@ -15,9 +15,11 @@ import database.data.remote.ListDirectMessagesResponse
 import database.data.remote.MessageLimitScope
 import database.data.remote.SendDirectMessageBody
 import group.KeyAlertError
+import group.KeyChangeAnnouncements
 import group.KeyToVerify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import message.DirectMessageEnvelope
@@ -1207,6 +1209,52 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * Alice removed Bob as a contact as her device read his update refused for her pin, then added
+     * him back, and he rebuilt their channel: the alert naming the group it dropped holds nothing
+     * back, so it is neither shown, nor settled, nor announced. The alert his next update raises
+     * there under her pin takes its place, and is.
+     */
+    @Test
+    fun `an alert naming a group the channel dropped is neither shown nor announced`() = runBlocking<Unit> {
+        now = nowEpochMilliseconds() + 1.minutes.inWholeMilliseconds
+
+        aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+        aliceDevice.database.directChannelDao.forgetRemoved(peerUuid = BOB)
+        aliceDevice.database.keyAlertDao.recordChannelAlert(
+            ChannelKeyAlertEntity(
+                peerUuid = BOB,
+                mlsGroupId = channel,
+                epoch = firstEpoch,
+                messageUuid = "update",
+                pinnedAtAlert = mallory.signaturePublicKey(),
+            ),
+        )
+
+        val rebuilt = rebuildForAlice(isLastResort = false)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+
+        assertNull(aliceDevice.keyAlerts.observe(peerUuid = BOB).first())
+        assertEquals(Result.Error(KeyAlertError.NoAlert), aliceDevice.keyAlerts.keyToVerify(peerUuid = BOB))
+        assertEquals(Result.Error(KeyAlertError.NoAlert), aliceDevice.keyAlerts.finish(peerUuid = BOB))
+        assertEquals(Result.Error(KeyAlertError.NoAlert), aliceDevice.keyAlerts.reject(peerUuid = BOB))
+        assertFalse(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
+        assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+        assertTrue(aliceDevice.announcements.takeUnannounced().isEmpty())
+
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+        bobDevice.holdChannelTo(peerUuid = ALICE, mlsGroupId = rebuilt, dueAt = now)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(ChannelKeyAlert(peerUuid = BOB, peerName = null), aliceDevice.keyAlerts.observe(peerUuid = BOB).first())
+        assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+        assertEquals(listOf(BOB), aliceDevice.announcements.takeUnannounced().map { it.memberUuid })
+    }
+
+    /**
      * The vault refuses the pin Alice's confirmation of Bob's key replaces there first: nothing
      * changed, her phone pinning Mallory's key still, and the alert holding his messages stays.
      */
@@ -1530,6 +1578,12 @@ class ChannelLeafRenewalTest {
             },
             forget = channels::forget,
             block = { database.identityConflictDao.insert(IdentityConflictEntity(peerUuid = it)) },
+        )
+
+        val announcements = KeyChangeAnnouncements(
+            keyAlertDao = database.keyAlertDao,
+            groupDao = database.groupDao,
+            userDao = database.userDao,
         )
 
         suspend fun sync() = directMessageSync.sync()

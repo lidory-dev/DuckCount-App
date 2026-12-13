@@ -20,7 +20,8 @@ data class KeyChangeAnnouncement(
  * Hands each key-change alert recorded since to whoever tells the user of it, once, see
  * [database.data.local.entity.GroupKeyAlertEntity.isAnnounced]: the push sync on Android, the
  * foreground sync a push asked for on iOS. An alert recorded by a sync that tells nobody is told by
- * the next one that does, the group showing it meanwhile.
+ * the next one that does, the group showing it meanwhile. A channel's is told only while it names a
+ * group the channel holds, see [KeyAlertDao.getUnannouncedChannelAlerts].
  */
 class KeyChangeAnnouncements(
     private val keyAlertDao: KeyAlertDao,

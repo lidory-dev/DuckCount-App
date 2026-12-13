@@ -158,7 +158,9 @@ interface DirectChannelDao {
     /**
      * Drops the groups of the channel to [peerUuid], see [clear], with its key-change alert, in one
      * transaction: the peer is no contact any more, and the alert names a group gone, which nothing
-     * could settle, and which would otherwise stay until a log-out, see [KeyAlertDao.hasChannelAlert].
+     * could settle. Left there, it would count for nothing, see [KeyAlertDao.hasChannelAlert], until
+     * an alert raised in a later channel to them took its place, see
+     * [KeyAlertDao.recordChannelAlert], or a log-out.
      */
     @Transaction
     suspend fun forgetRemoved(peerUuid: String) {

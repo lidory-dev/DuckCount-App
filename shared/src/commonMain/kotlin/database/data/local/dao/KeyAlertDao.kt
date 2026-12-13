@@ -72,17 +72,26 @@ interface KeyAlertDao {
     )
     suspend fun deleteOrphanedChannelAlert(peerUuid: String)
 
-    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    /** The alert the channel to [peerUuid] waits on, see [hasChannelAlert], or null. */
+    @Query(
+        """SELECT a.* FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
+        WHERE a.peerUuid = :peerUuid AND a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)""",
+    )
     suspend fun getChannelAlert(peerUuid: String): ChannelKeyAlertEntity?
 
-    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
+    /** See [getChannelAlert], again whenever it changes. */
+    @Query(
+        """SELECT a.* FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
+        WHERE a.peerUuid = :peerUuid AND a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)""",
+    )
     fun getChannelAlertAsFlow(peerUuid: String): Flow<ChannelKeyAlertEntity?>
 
     /**
      * Whether the channel to [peerUuid] waits on a key-change alert, see [ChannelKeyAlertEntity]: one
      * naming a group the channel holds, its own or one of the two it keeps before it. One naming
      * none of them, recorded as the peer was removed as a contact, say, holds nothing back: the
-     * channel sends nothing in that group any more.
+     * channel sends nothing in that group any more. Nor is it shown, settled or announced, see
+     * [getChannelAlert] and [getUnannouncedChannelAlerts].
      */
     @Query(
         """SELECT EXISTS (SELECT 1 FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
@@ -129,7 +138,11 @@ interface KeyAlertDao {
     @Query("SELECT * FROM GroupKeyAlertEntity WHERE isAnnounced = false")
     suspend fun getUnannouncedGroupAlerts(): List<GroupKeyAlertEntity>
 
-    @Query("SELECT * FROM ChannelKeyAlertEntity WHERE isAnnounced = false")
+    /** Every alert a channel waits on, see [hasChannelAlert], that the user was not told of yet. */
+    @Query(
+        """SELECT a.* FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
+        WHERE a.isAnnounced = false AND a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)""",
+    )
     suspend fun getUnannouncedChannelAlerts(): List<ChannelKeyAlertEntity>
 
     @Query("UPDATE GroupKeyAlertEntity SET isAnnounced = true WHERE groupUuid = :groupUuid")
