@@ -164,7 +164,9 @@ class GroupEntity(
      * [database.data.local.dao.GroupDao.takeCommittedKey], by the group's creation, and by a join
      * from a one-time key package; to the moment of a join from the user's last-resort key package,
      * which outlives the join, so that the update goes in the pass that joins. Pushed back by an
-     * update the server refused or could not take yet, see `group.GroupMembershipSender`.
+     * update the server refused or could not take yet, see `group.GroupMembershipSender`, by one
+     * the library refuses to build, and, in every group at once, by a server that takes no update
+     * yet, see `group.GroupSync.renewLeaves`.
      *
      * Null for a group with no MLS state on this device, brought back after a log-out, whose rejoin
      * sets it as it is taken, and for one this device held before it kept track, which its next

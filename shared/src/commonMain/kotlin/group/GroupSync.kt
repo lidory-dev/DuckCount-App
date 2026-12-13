@@ -2601,12 +2601,16 @@ class GroupSync internal constructor(
      *
      * Refused for its epoch, another member's Commit having taken it first, the group is read, see
      * [drain], and the update made once more over that Commit if the group is still in step: once
-     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, the group is
-     * noted in [behind], and the groups after it wait for the next pass: the next request would
-     * fare no better, and the sender booked one, see [GroupMembershipSender]. So do they after a
-     * `404` to the first send, a server that takes no update yet, which fails nothing, see
-     * [GroupApi.selfUpdate]. When an update the server refused or could not take is due again, the
-     * sender decides.
+     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, or over the
+     * server's limit, the groups after it wait for the next pass: the next request would fare no
+     * better, and the sender booked one, see [GroupMembershipSender]; and one not heard to be taken
+     * is noted in [behind]. Answered `404` as it first went out, a server that takes no update yet,
+     * which fails nothing, see [GroupApi.selfUpdate], or a user removed from the group since it was
+     * listed, no group is renewed until a day on, every renewal due sooner pushed back to then, see
+     * [deferRenewals], so that one sync a day asks, whatever the number of groups. When an update the
+     * server refused or could not take is due again, the sender decides. One the library refuses to
+     * build, which it does again for as long as the group stays as it is, is reported and due again
+     * a day on, see [LEAF_RENEWAL_BACKOFF].
      *
      * The next sync is booked for the soonest renewal due later, see [ResendScheduler], so that a
      * device nothing else wakes renews on time all the same. Never one already due: a group out of
@@ -2624,31 +2628,34 @@ class GroupSync internal constructor(
         for (group in storedGroups()) {
             if (group.isLeft || group.mlsGroupId == null) continue
 
+            val listing = listings[group.uuid]
             val dueAt = group.leafRenewalDueAt
 
-            if (dueAt == null) {
-                setLeafRenewalDue(group.uuid, firstLeafRenewalAfter(now = now))
+            val renewal = when {
+                dueAt == null -> {
+                    setLeafRenewalDue(group.uuid, firstLeafRenewalAfter(now = now))
 
-                continue
+                    continue
+                }
+
+                dueAt > now || listing == null -> continue
+
+                !isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind) -> continue
+
+                else -> renew(group = group, listing = listing, selfUuid = selfUuid, removed = removed, behind = behind)
             }
 
-            val listing = listings[group.uuid]
-
-            if (dueAt > now || listing == null) continue
-
-            if (!isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind)) continue
-
-            val renewal = renew(
-                group = group,
-                listing = listing,
-                selfUuid = selfUuid,
-                removed = removed,
-                behind = behind,
-            )
-
             when (renewal) {
-                LeafRenewal.Done -> Unit
+                LeafRenewal.Made, LeafRenewal.Skipped -> Unit
+
                 LeafRenewal.Held -> break
+
+                LeafRenewal.Unreleased -> {
+                    deferRenewals(until = now() + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds)
+
+                    break
+                }
+
                 is LeafRenewal.Failed -> failure = failure ?: renewal.failure
             }
         }
@@ -2661,6 +2668,25 @@ class GroupSync internal constructor(
             ?.let { soonest -> resendScheduler.resendAfter(seconds = (soonest - now + 999) / 1000) }
 
         return failure
+    }
+
+    /**
+     * Pushes the renewal of the user's leaf in every group this device holds the MLS state of back to
+     * [until], wherever it is due sooner, see [renewLeaves]: a server that takes no update yet
+     * answers each the same, and one sync then asks for them all. One with no due time yet is given
+     * its first, see [firstLeafRenewalAfter], no sooner than that.
+     */
+    private suspend fun deferRenewals(until: Long) {
+        for (group in storedGroups()) {
+            if (group.isLeft || group.mlsGroupId == null) continue
+
+            val dueAt = group.leafRenewalDueAt
+
+            when {
+                dueAt == null -> setLeafRenewalDue(group.uuid, maxOf(firstLeafRenewalAfter(now = now()), until))
+                dueAt < until -> setLeafRenewalDue(group.uuid, until)
+            }
+        }
     }
 
     /**
@@ -2686,15 +2712,16 @@ class GroupSync internal constructor(
             rejoinConfirmation(group.uuid) == null
 
     /**
-     * Renews the user's leaf in [group], due and in step with [listing], the user being [selfUuid],
-     * and once more should another member's Commit have taken its epoch first, once this device read
-     * it, see [renewLeaves], noting in [removed] and [behind] what reading it came to, see [drain]:
-     * unless reading it left the group out of step, see [standing], which a later pass renews once
-     * it is in step again.
+     * Renews the user's leaf in [group], in step with [listing], the user being [selfUuid], and once
+     * more should another member's Commit have taken its epoch first, once this device read it, see
+     * [renewLeaves], noting in [removed] and [behind] what reading it came to, see [drain]: unless
+     * reading it left the group out of step, see [standing], which a later pass renews once it is in
+     * step again.
      *
      * Pending, the update is noted in [behind], as any change of the user's waiting on the server
      * is; but over the server's limit, the sender drops it until the limit lifts, see
-     * [GroupMembershipSender].
+     * [GroupMembershipSender]. Refused by the server, it is due again when the sender decided;
+     * refused by the library, see [isPassing], a day on.
      */
     private suspend fun renew(
         group: GroupEntity,
@@ -2722,7 +2749,7 @@ class GroupSync internal constructor(
             val caughtUp = storedGroups().firstOrNull { it.uuid == group.uuid }
 
             if (caughtUp == null || caughtUp.isLeft || caughtUp.isAwaitingOwner || group.uuid in behind) {
-                return LeafRenewal.Done
+                return LeafRenewal.Skipped
             }
 
             renewLeaf(group.uuid)
@@ -2732,7 +2759,7 @@ class GroupSync internal constructor(
 
         return when (outcome) {
             is Result.Success -> when (outcome.data) {
-                MembershipChangeOutcome.MADE -> LeafRenewal.Done
+                MembershipChangeOutcome.MADE -> LeafRenewal.Made
 
                 MembershipChangeOutcome.PENDING -> {
                     if (hasPendingChange(group.uuid)) behind += group.uuid
@@ -2742,11 +2769,19 @@ class GroupSync internal constructor(
             }
 
             is Result.Error -> when (val error = outcome.error) {
-                GroupMembershipError.Network(NetworkError.NOT_FOUND) -> LeafRenewal.Held
+                GroupMembershipError.Network(NetworkError.NOT_FOUND) -> LeafRenewal.Unreleased
 
-                GroupMembershipError.NotHeld, GroupMembershipError.ChangePending -> LeafRenewal.Done
+                GroupMembershipError.NotHeld, GroupMembershipError.ChangePending -> LeafRenewal.Skipped
 
-                else -> LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+                is GroupMembershipError.Network -> LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+
+                else -> {
+                    if (!error.isPassing()) {
+                        setLeafRenewalDue(group.uuid, now() + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds)
+                    }
+
+                    LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+                }
             }
         }
     }
@@ -2941,15 +2976,44 @@ private class Standing(val isBehind: Boolean, val isReplacementSettled: Boolean,
 /** What renewing the user's leaf in a group came to, see [GroupSync.renew]. */
 private sealed interface LeafRenewal {
 
-    /** Made, or not to be made in this pass, the group out of step or held otherwise. */
-    data object Done : LeafRenewal
+    /** Taken by the server. */
+    data object Made : LeafRenewal
 
-    /** Not taken, nor refused for good: the groups after it wait for the next pass. */
+    /** Not to be made in this pass, the group out of step or held otherwise. */
+    data object Skipped : LeafRenewal
+
+    /**
+     * Not heard to be taken, or over the server's limit, which drops it until the limit lifts: the
+     * groups after it wait for the next pass.
+     */
     data object Held : LeafRenewal
+
+    /** Answered `404` as it first went out: a server that takes no update yet, see [GroupApi.selfUpdate]. */
+    data object Unreleased : LeafRenewal
 
     /** Not made, for [failure]. */
     class Failed(val failure: GroupSyncError) : LeafRenewal
 }
+
+/**
+ * Whether a later pass may well build the update this kept from being made, see [GroupSync.renew]:
+ * what says nothing of the update, the device locked, the user's storage, identity, vault or
+ * contacts failing, or another member's Commit taking its epoch once more. Not the library refusing
+ * to build it, which it does again for as long as the group stays as it is, as in a group an older
+ * client let grow past the library's bounds.
+ */
+private fun GroupMembershipError.isPassing(): Boolean =
+    when (this) {
+        GroupMembershipError.DeviceLocked,
+        GroupMembershipError.Storage,
+        GroupMembershipError.Outdated,
+        is GroupMembershipError.Identity,
+        is GroupMembershipError.Vault,
+        is GroupMembershipError.Contacts,
+        -> true
+
+        else -> false
+    }
 
 /** What removing those who departed from a group came to, see [GroupSync.removeDue]. */
 private sealed interface DepartedRemoval {

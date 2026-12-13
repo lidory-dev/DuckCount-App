@@ -30,6 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
@@ -40,6 +41,9 @@ private const val ERIN = "55555555-5555-5555-5555-555555555555"
 private const val MALLORY = "77777777-7777-7777-7777-777777777777"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+/** A second group of Alice's, with Bob alone, for a test that has him in two. */
+private const val TRIP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 /** When Carol left the group, for a test that has her depart, as the server lists it. */
 private const val CAROL_LEFT_AT = "2027-01-15T08:00:00.000Z"
@@ -536,6 +540,50 @@ class GroupSyncLeafRenewalTest {
     }
 
     /**
+     * Bob in two groups, the update route not released: the first update answered `404` has every
+     * renewal due within the day wait a day on, the other group's included, so that one sync a day
+     * asks, whatever the number of groups, and none in between.
+     */
+    @Test
+    fun `a 404 to an update as it first goes out has every group wait a day`() = runBlocking<Unit> {
+        val trip = alice.createGroup(
+            groupUuid = TRIP,
+            invitees = listOf(bob.inviteeKeyPackage()),
+            welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
+        )
+        val tripKey = alice.contentKeyIn(mlsGroupId = trip.mlsGroupId, groupUuid = TRIP)
+        val bobTripId = bob.joinGroup(
+            welcome = trip.welcome,
+            expectedGroupUuid = TRIP,
+            expectedMembers = listOf(ALICE),
+            pinMembers = false,
+        ).mlsGroupId
+        val tripDueAt = now + 2.hours.inWholeMilliseconds
+
+        server.otherGroups += listedGroupOf(
+            uuid = TRIP,
+            ownerUuid = ALICE,
+            version = FIELDS.sealedAs(creator = alice, groupKey = tripKey, groupUuid = TRIP),
+            memberUuids = listOf(ALICE, BOB),
+        )
+        bobDevice.holds(groupUuid = TRIP, mlsGroupId = bobTripId, groupKey = tripKey, leafRenewalDueAt = tripDueAt)
+        server.isUpdateReleased = false
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+        assertEquals(now + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+        assertEquals(now + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds, bobDevice.group(TRIP).leafRenewalDueAt)
+        assertEquals(listOf(60L, LEAF_RENEWAL_BACKOFF.inWholeSeconds), bobDevice.resends.seconds)
+
+        now = tripDueAt
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+    }
+
+    /**
      * Its first send held up on its way in, Bob's update is sent again and heard `429`, a day's
      * `Retry-After`: the first send may still be stored, so the update is kept, and sent again once
      * that send can no longer be, not a day on. Stored meanwhile, the server answers it `409`, and
@@ -628,6 +676,24 @@ class GroupSyncLeafRenewalTest {
             assertEquals(now + 1.days.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
         }
 
+    /**
+     * The library refusing to build the update, as it does for good in a group an older client let
+     * grow past its bounds: reported once, and due again a day on, not tried at every sync.
+     */
+    @Test
+    fun `an update the library refuses to build is due again a day on`() = runBlocking<Unit> {
+        bobDevice.renewLeafInstead = { Result.Error(GroupMembershipError.Crypto) }
+
+        assertEquals(GroupSyncError.Membership(GroupMembershipError.Crypto), bobDevice.sync().failure)
+
+        assertEquals(now + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+        assertEquals(1, bobDevice.renewals)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, bobDevice.renewals)
+    }
+
     /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
     private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
         val dueAt = assertNotNull(group.leafRenewalDueAt)
@@ -702,6 +768,9 @@ class GroupSyncLeafRenewalTest {
          */
         var holdsBackNextUpdate = false
 
+        /** Alice's other groups Bob is in, listed as they are, taking no update. */
+        val otherGroups = mutableListOf<GroupDto>()
+
         val updates = mutableListOf<SelfUpdateBody>()
         val departedRemovals = mutableListOf<RemoveDepartedMembersBody>()
         val removals = mutableListOf<RemoveGroupMembersBody>()
@@ -753,15 +822,18 @@ class GroupSyncLeafRenewalTest {
         }
 
         /**
-         * An update from [senderUuid], stored with nobody departed: a `404` ahead of everything to one
-         * no longer a member, or from a server that takes none, as the API does.
+         * An update from [senderUuid] to the group [groupUuid], stored with nobody departed: a `404`
+         * ahead of everything to one no longer a member, or from a server that takes none, as the
+         * API does.
          */
-        suspend fun selfUpdate(senderUuid: String, body: SelfUpdateBody): GroupMembershipAnswer {
+        suspend fun selfUpdate(groupUuid: String, senderUuid: String, body: SelfUpdateBody): GroupMembershipAnswer {
             updates += body
             updaters[body.nonce] = senderUuid
             onUpdate()
 
             if (!isUpdateReleased || senderUuid !in members) return GroupMembershipAnswer.Failed(error = NetworkError.NOT_FOUND)
+
+            check(groupUuid == GROUP) { "Only the group takes updates here." }
 
             if (holdsBackNextUpdate) {
                 holdsBackNextUpdate = false
@@ -863,9 +935,11 @@ class GroupSyncLeafRenewalTest {
             return take().also { answer -> if (answer == GroupMembershipAnswer.Made) nonces += nonce }
         }
 
-        /** The group as the server lists it to its current members. */
+        /** The group as the server lists it to its current members, and Alice's other groups to Bob. */
         fun listing(userUuid: String): List<GroupDto> {
-            if (userUuid !in members) return emptyList()
+            val others = otherGroups.filter { other -> other.members.any { it.userUuid == userUuid } }
+
+            if (userUuid !in members) return others
 
             return listOf(
                 listedGroupOf(
@@ -876,7 +950,7 @@ class GroupSyncLeafRenewalTest {
                     keyGeneration = generation,
                     departed = departed.toList(),
                 ),
-            )
+            ) + others
         }
     }
 
@@ -906,6 +980,12 @@ class GroupSyncLeafRenewalTest {
         val resends = ResendsBooked()
         val keyCopies = ServerKeyCopies()
 
+        /** What builds the user's update in place of the changer, when a test stands one in. */
+        var renewLeafInstead: (suspend (groupUuid: String) -> Result<MembershipChangeOutcome, GroupMembershipError>)? = null
+
+        /** How many times the sync set out to renew the user's leaf. */
+        var renewals = 0
+
         /** What waits for the device, and what it acknowledged, in order. */
         private val waiting = mutableListOf<GroupMessageDto>()
         val acknowledged = mutableListOf<String>()
@@ -920,7 +1000,7 @@ class GroupSyncLeafRenewalTest {
             removeDeparted = { _, body -> server.removeDeparted(senderUuid = userUuid, body = body) },
             replaceCommit = { _, body -> server.replace(body = body) },
             rejoin = { _, _ -> error("Nobody rejoins anything here.") },
-            selfUpdate = { _, body -> server.selfUpdate(senderUuid = userUuid, body = body) },
+            selfUpdate = { groupUuid, body -> server.selfUpdate(groupUuid = groupUuid, senderUuid = userUuid, body = body) },
             group = { groups[it] },
             listPending = { pending.values + outdated.values },
             dropPending = { pending.remove(it) },
@@ -976,7 +1056,9 @@ class GroupSyncLeafRenewalTest {
             listGroups = { Result.Success(server.listing(userUuid = userUuid)) },
             storedGroups = { groups.values.toList() },
             declinedGroups = { emptyList() },
-            listMessages = { Result.Success(ListGroupMessagesResponse(messages = waiting.toList())) },
+            listMessages = { groupUuid ->
+                Result.Success(ListGroupMessagesResponse(messages = if (groupUuid == GROUP) waiting.toList() else emptyList()))
+            },
             acknowledge = { _, messageUuids ->
                 acknowledged += messageUuids
                 waiting.removeAll { it.uuid in messageUuids }
@@ -1029,7 +1111,10 @@ class GroupSyncLeafRenewalTest {
             readMemberNames = { Result.Success(Unit) },
             backUpMemberProfiles = { Result.Success(Unit) },
             handOutProfileKey = { Result.Success(Unit) },
-            renewLeaf = changer::renewLeafUnderGroupsLock,
+            renewLeaf = { groupUuid ->
+                renewals += 1
+                renewLeafInstead?.invoke(groupUuid) ?: changer.renewLeafUnderGroupsLock(groupUuid)
+            },
             setLeafRenewalDue = ::deferTo,
             settleUnreleased = sender::settleUnreleased,
             rebuildWakeList = {},
@@ -1056,20 +1141,34 @@ class GroupSyncLeafRenewalTest {
             groups[groupUuid] = groups.getValue(groupUuid).with(leafRenewalDueAt = leafRenewalDueAt)
         }
 
-        fun group() = groups.getValue(GROUP)
+        fun group(groupUuid: String = GROUP) = groups.getValue(groupUuid)
+
+        /**
+         * Holds another of Alice's groups, [groupUuid], with Bob alone, its MLS state in [mlsGroupId], at
+         * its first epoch, whose key is [groupKey], the user's leaf there due at [leafRenewalDueAt].
+         */
+        fun holds(groupUuid: String, mlsGroupId: ByteArray, groupKey: ByteArray, leafRenewalDueAt: Long) {
+            groups[groupUuid] = heldGroup(mlsGroupId = mlsGroupId, leafRenewalDueAt = leafRenewalDueAt, groupUuid = groupUuid, groupKey = groupKey)
+            members[groupUuid] = listOf(ALICE, BOB).map { GroupMemberEntity(userUuid = it, groupUuid = groupUuid, isAdmin = it == ALICE) }
+        }
 
         fun memberRows() = members.getValue(GROUP).toSet()
 
         /** The group as this device holds it once joined, at the epoch the creation left it at. */
-        private fun heldGroup(mlsGroupId: ByteArray, leafRenewalDueAt: Long?) = GroupEntity(
-            uuid = GROUP,
+        private fun heldGroup(
+            mlsGroupId: ByteArray,
+            leafRenewalDueAt: Long?,
+            groupUuid: String = GROUP,
+            groupKey: ByteArray = firstKey,
+        ) = GroupEntity(
+            uuid = groupUuid,
             title = FIELDS.title,
             description = FIELDS.description,
             currency = FIELDS.currency,
             infoRevision = FIRST_GROUP_REVISION,
             ownerUuid = ALICE,
             mlsGroupId = mlsGroupId,
-            groupKey = firstKey,
+            groupKey = groupKey,
             keyGeneration = FIRST_KEY_GENERATION,
             isBackedUp = true,
             isLeft = false,
