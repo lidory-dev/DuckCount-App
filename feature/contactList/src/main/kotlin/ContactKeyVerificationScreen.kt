@@ -26,7 +26,7 @@ import app.lidory.duckcount.android.ui.R as androidUiR
 /**
  * Where the user settles a key-change alert in the conversation with a contact: they compare the
  * safety number of the key the conversation holds for them with the one their phone shows, then
- * trust it, which has the conversation started again under it, or not, which has it deleted and the
+ * trust it, which has what they sent in the conversation read, or not, which has it deleted and the
  * contact blocked. Goes back once the alert is settled, see [onBack].
  */
 @OptIn(ExperimentalMaterial3Api::class)

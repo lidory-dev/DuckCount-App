@@ -111,11 +111,10 @@ class DirectChannelRepository(
     }
 
     /**
-     * Deletes the channel to [peerUuid] once the user settled its key-change alert, see
-     * [ChannelKeyAlerts]: every group of it, which [client] holds, and its row emptied, see
-     * [DirectChannelDao.forgetSettled], for the next send to build a new one under the pin the user
-     * chose, unless the peer is blocked. Under the peer's lock, which every change to the groups
-     * their channel names takes.
+     * Deletes the channel to [peerUuid] once the user found the key its key-change alert is about not
+     * theirs, see [ChannelKeyAlerts.reject]: every group of it, which [client] holds, and its row
+     * emptied, see [DirectChannelDao.forgetSettled], the peer being blocked. Under the peer's lock,
+     * which every change to the groups their channel names takes.
      */
     suspend fun forget(client: MlsClient, peerUuid: String) {
         withPeerLock(peerUuid = peerUuid) {

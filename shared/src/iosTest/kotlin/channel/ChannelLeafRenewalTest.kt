@@ -980,17 +980,20 @@ class ChannelLeafRenewalTest {
     }
 
     /**
-     * Alice found Bob's key genuine: it is pinned anew, and the channel deleted, for the next send to
-     * build a new one, what Bob sent in the old one acknowledged as unreadable.
+     * Alice found Bob's key genuine: it is pinned anew, and the channel kept, his update held there
+     * read then with what he sent after it, and what he sends next.
      */
     @Test
-    fun `a peer's key found genuine is pinned anew and the channel deleted`() = runBlocking<Unit> {
+    fun `a peer's key found genuine is pinned anew and what they sent is read in the channel kept`() = runBlocking<Unit> {
         alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
 
         aliceDevice.holdChannel(dueAt = now)
         bobDevice.holdChannel(dueAt = now)
         bobDevice.sync()
+        bobDevice.send(text = "after Bob's update")
         aliceDevice.sync()
+
+        assertTrue(aliceDevice.offered.isEmpty())
 
         val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
 
@@ -998,10 +1001,19 @@ class ChannelLeafRenewalTest {
 
         assertContentEquals(bob.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
         assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
-        assertNull(aliceDevice.channel().mlsGroupId)
+        assertContentEquals(channel, aliceDevice.channel().mlsGroupId)
         assertFalse(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
 
         assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf("after Bob's update"), aliceDevice.offered)
+        assertTrue(alice.rosterOf(mlsGroupId = channel).epoch > firstEpoch)
+
+        bobDevice.sync()
+        bobDevice.send(text = "after Alice's confirmation")
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(listOf("after Bob's update", "after Alice's confirmation"), aliceDevice.offered)
         assertTrue(server.waitingFor(ALICE).isEmpty())
     }
 
@@ -1261,6 +1273,7 @@ class ChannelLeafRenewalTest {
         val keyAlerts = ChannelKeyAlerts(
             alert = database.keyAlertDao::getChannelAlert,
             alertAsFlow = database.keyAlertDao::getChannelAlertAsFlow,
+            deleteAlert = database.keyAlertDao::deleteChannelAlert,
             displayName = { flowOf(null) },
             verifiedSafetyNumber = { null },
             client = { Result.Success(client) },

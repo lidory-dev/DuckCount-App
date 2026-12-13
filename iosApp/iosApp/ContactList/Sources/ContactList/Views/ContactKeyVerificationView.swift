@@ -4,8 +4,9 @@ import SwiftUI
 
 /// Where the user settles a key-change alert in the conversation with a contact, as Android's
 /// `ContactKeyVerificationScreen`: they compare the safety number of the key the conversation holds
-/// for them with the one their phone shows, then trust it, which has the conversation started again
-/// under it, or not, which has it deleted and the contact blocked. Closes once the alert is settled.
+/// for them with the one their phone shows, then trust it, which has what they sent in the
+/// conversation read, or not, which has it deleted and the contact blocked. Closes once the alert is
+/// settled.
 struct ContactKeyVerificationView: View {
     @StateObject private var viewModel: ContactKeyVerificationViewModel
     @Environment(\.dismiss) private var dismiss

@@ -394,7 +394,8 @@ class DirectMessageSync internal constructor(
             ChannelMessageReading.Unreadable -> Delivery.Settled
 
             // Left on the server, and everything after it from them, until the user settles it: the
-            // update reads once the pin is theirs, and is dropped with the channel otherwise.
+            // update reads once the user pins the key it holds, and is dropped with the channel
+            // once they block the peer instead, see channel.ChannelKeyAlerts.
             is ChannelMessageReading.KeyChanged -> {
                 if (reading.peerUuid != message.senderUserUuid) return Delivery.Settled
 

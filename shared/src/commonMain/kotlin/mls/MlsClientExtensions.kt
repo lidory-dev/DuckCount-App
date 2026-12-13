@@ -51,7 +51,7 @@ internal sealed interface ChannelMessageReading {
      * The peer's update of their own leaf, built in [epoch], refused for their leaf holding another
      * key than the one this device pinned for them, [peerUuid], see
      * [MlsException.IdentityKeyMismatch]: a key-change alert, see `channel.ChannelKeyAlerts`. Nothing
-     * was stored, and the message can be read once the pin is theirs.
+     * was stored, and the message can be read once the user pins the key their leaf holds.
      */
     class KeyChanged(val peerUuid: String, val epoch: Long) : ChannelMessageReading
 

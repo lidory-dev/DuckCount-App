@@ -45,12 +45,12 @@ data class ChannelKeyAlert(
  * Their key is in the channel's tree, the update holding them to their leaf, see [keyToVerify],
  * whose safety number the user compares with the one their device shows. Found theirs, see
  * [confirm], it is pinned anew everywhere a pin lives, as for a group, see
- * [MlsIdentityRepository.repin], and the channel is deleted, see [DirectChannelRepository.forget],
- * for the next send to build a new one: a channel cannot be rejoined. Found not, see [reject], the
- * pin stays, the channel is deleted all the same, and the peer is blocked, see
- * [IdentityConflictEntity]: somebody stands between the two users.
+ * [MlsIdentityRepository.repin], and the alert goes, the channel kept: the update held passes the
+ * pin then, and the direct-message sync reads it and everything the peer sent after it. Found not,
+ * see [reject], the pin stays, the channel is deleted, see [DirectChannelRepository.forget], and the
+ * peer is blocked, see [IdentityConflictEntity]: somebody stands between the two users.
  *
- * [alert] and [alertAsFlow] are those of [KeyAlertDao], [displayName] is
+ * [alert], [alertAsFlow] and [deleteAlert] are those of [KeyAlertDao], [displayName] is
  * [UserDao.getDisplayNameAsFlow], [verifiedSafetyNumber] is [ContactDao.get]'s, [client] and [repin]
  * are those of [MlsIdentityRepository], [repinInVault] is [ContactRepository.repin], [forget] is
  * [DirectChannelRepository.forget] and [block] records an [IdentityConflictEntity], or what a test
@@ -59,6 +59,7 @@ data class ChannelKeyAlert(
 class ChannelKeyAlerts internal constructor(
     private val alert: suspend (peerUuid: String) -> ChannelKeyAlertEntity?,
     private val alertAsFlow: (peerUuid: String) -> Flow<ChannelKeyAlertEntity?>,
+    private val deleteAlert: suspend (peerUuid: String) -> Unit,
     private val displayName: (userUuid: String) -> Flow<String?>,
     private val verifiedSafetyNumber: suspend (userUuid: String) -> String?,
     private val client: suspend () -> Result<MlsClient, MlsIdentityError>,
@@ -83,6 +84,7 @@ class ChannelKeyAlerts internal constructor(
     ) : this(
         alert = keyAlertDao::getChannelAlert,
         alertAsFlow = keyAlertDao::getChannelAlertAsFlow,
+        deleteAlert = keyAlertDao::deleteChannelAlert,
         displayName = userDao::getDisplayNameAsFlow,
         verifiedSafetyNumber = { userUuid -> contactDao.get(userUuid = userUuid)?.verifiedSafetyNumber },
         client = mlsIdentityRepository::client,
@@ -135,10 +137,11 @@ class ChannelKeyAlerts internal constructor(
 
     /**
      * Settles the alert of the channel to [peerUuid] as the user found the key genuine, comparing
-     * [safetyNumber] with them: the key is pinned anew everywhere, then the channel is deleted, for the
-     * next send to build a new one, see [ChannelKeyAlerts]. Refused when the key the channel holds is
-     * not the one [safetyNumber] is made of. The vault's pin is replaced first: refused, nothing is
-     * changed, and anything failing after it leaves the alert, for the user to confirm again.
+     * [safetyNumber] with them: the key is pinned anew everywhere, then the alert goes, the channel
+     * kept, for the direct-message sync to read the update it held and everything after it, see
+     * [ChannelKeyAlerts]. Refused when the key the channel holds is not the one [safetyNumber] is
+     * made of. The vault's pin is replaced first: refused, nothing is changed, and anything failing
+     * after it leaves the alert, for the user to confirm again.
      */
     suspend fun confirm(peerUuid: String, safetyNumber: String): EmptyResult<KeyAlertError> = unlessLocked {
         val held = when (val reading = held(peerUuid = peerUuid)) {
@@ -171,7 +174,7 @@ class ChannelKeyAlerts internal constructor(
             }
         }
 
-        forget(held.client, peerUuid)
+        deleteAlert(peerUuid)
 
         Result.Success(Unit)
     }

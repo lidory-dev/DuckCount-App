@@ -17,7 +17,7 @@ interface ContactKeyAlertCallBacks {
 
     /**
      * Settles the alert as the user compared [safetyNumber] with [userUuid]: their key is trusted
-     * from then on, and the conversation started again under it.
+     * from then on, and what they sent in the conversation since is read.
      */
     suspend fun confirmKey(userUuid: String, safetyNumber: String): KeyChangeOutcome
 

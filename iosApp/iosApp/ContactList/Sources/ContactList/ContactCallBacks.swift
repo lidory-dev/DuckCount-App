@@ -81,7 +81,7 @@ public protocol ContactCallBacks: AnyObject {
     func keyCheck(contactId: String) async -> KeyCheck
 
     /// Settles the alert as the user compared `safetyNumber` with the contact: their key is trusted
-    /// from then on, and the conversation started again under it. Returns nil once settled.
+    /// from then on, and what they sent in the conversation since is read. Returns nil once settled.
     func confirmKey(contactId: String, safetyNumber: String) async -> KeyChangeFailure?
 
     /// Settles the alert as the user found the key not theirs: the conversation goes, and they are
