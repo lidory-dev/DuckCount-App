@@ -116,7 +116,7 @@ class GroupMembershipErrorMappingTest {
         )
     }
 
-    /** Another member's Commit came first, twice: asking again is all there is to do. */
+    /** Refused for its epoch twice: asking again is all there is to do. */
     @Test
     fun `a change built in an epoch the group left is unknown`() {
         assertEquals(

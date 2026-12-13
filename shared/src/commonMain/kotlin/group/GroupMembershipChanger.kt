@@ -87,9 +87,10 @@ enum class MembershipChangeOutcome {
  *    [GroupMembershipSender.bookResend]. Only a refusal undoes it; the server not answering, or
  *    answering that it cannot take it yet, leaves it to go out again, see
  *    [MembershipChangeOutcome.PENDING]. Refused for its epoch, another member's Commit having got
- *    there first, it is built once more once the group sync read that Commit, see [add] and
- *    [remove], and by the group sync itself when it is refused so as it is sent again, see
- *    [remakeOutdatedUnderGroupsLock].
+ *    there first or this device having yet to acknowledge one sent to it before, see
+ *    [GroupMembershipError.Outdated], it is built once more once the group sync read that Commit,
+ *    see [add] and [remove], and by the group sync itself when it is refused so as it is sent
+ *    again, see [remakeOutdatedUnderGroupsLock].
  *
  * The user removes members by hand, and the group sync removes those who departed, members who
  * left the group, on purpose, see [GroupLeaver], or as a device declining it does, and accounts
@@ -251,7 +252,7 @@ class GroupMembershipChanger internal constructor(
      * Makes again the change the user asked for to the group [groupUuid] whose Commit the server
      * refused for its epoch as it was sent again, see [PendingMembershipChangeEntity.isOutdated],
      * for a caller already holding [withGroupsLock], which this does not take: the group sync, once
-     * it read the Commit that got there first, see [GroupSync]. Built anew over where the group
+     * it read the Commit it was refused for, see [GroupSync]. Built anew over where the group
      * stands, as [add] and [remove] build it, for those it names still to add or to remove, and
      * sent: said as the first send of the change was, see [MembershipChangeOutcome.PENDING], and
      * as the screen showed it since, as waiting, see [GroupDao.hasPendingChange]. Gives what came of
@@ -342,7 +343,7 @@ class GroupMembershipChanger internal constructor(
      * The vault is read as is: on a locked device the read throws, and the sync stops its pass there,
      * telling its caller to try again once the device is unlocked, see [GroupSyncError.DeviceLocked].
      * Refused for its epoch, see [GroupMembershipError.Outdated], it is the sync's to decide again
-     * once it read the Commit that got there first.
+     * once it read the Commit it was refused for.
      */
     internal suspend fun removeDepartedUnderGroupsLock(
         groupUuid: String,
@@ -386,7 +387,7 @@ class GroupMembershipChanger internal constructor(
      *
      * As for [removeDepartedUnderGroupsLock]: the vault is read as is, and the pass stops at a read
      * that throws; and refused for its epoch, see [GroupMembershipError.Outdated], it is the sync's
-     * to make again once it read the Commit that got there first. Refused for good, or answered
+     * to make again once it read the Commit it was refused for. Refused for good, or answered
      * `404` as it first goes out, a server that takes no update yet, see [GroupApi.selfUpdate], it
      * comes to [GroupMembershipError.Network]; over the server's limit, to
      * [MembershipChangeOutcome.PENDING], dropped all the same: either way the update is due again
@@ -757,8 +758,9 @@ class GroupMembershipChanger internal constructor(
     /**
      * Runs [change], a change the user asked for, and once more should the server refuse it for its
      * epoch, see [GroupMembershipError.Outdated], once the groups are synced: another member's
-     * Commit got there first, a removal of those who departed, which this device reads then, and
-     * the change is built again over it, if it still has anything to make. Refused again, the
+     * Commit got there first, a removal of those who departed or their update, or this device had
+     * yet to acknowledge one sent to it before. Either way this device reads that Commit then, and
+     * the change is built again after it, if it still has anything to make. Refused again, the
      * refusal is returned.
      */
     private suspend fun onceCaughtUp(

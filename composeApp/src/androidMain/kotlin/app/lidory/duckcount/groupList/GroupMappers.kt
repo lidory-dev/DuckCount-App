@@ -171,10 +171,10 @@ fun SharedMembershipChangeOutcome.toMembershipChangeResult(): MembershipChangeRe
  * group's settings offer no change for: a group the user did not create, is no longer in, or
  * that this device does not hold, see [GroupWithMembersDb.canChangeMembers], one with a change
  * waiting on the server, see [GroupWithMembersDb.hasPendingChange], and more members than the
- * picker lets the user pick. And so is a change built in an epoch the group had left by the time
- * it reached the server, and again once the groups were synced, another member's Commit having
- * come first, see [SharedGroupMembershipError.Outdated]: asking again is all there is to do, which
- * is what the message says.
+ * picker lets the user pick. And so is a change the server refused for its epoch, and again once
+ * the groups were synced, another member's Commit having come first or the device having yet to
+ * acknowledge one sent to it before, see [SharedGroupMembershipError.Outdated]: asking again is
+ * all there is to do, which is what the message says.
  */
 suspend fun SharedGroupMembershipError.toMembershipChangeError(
     isOnline: Boolean,

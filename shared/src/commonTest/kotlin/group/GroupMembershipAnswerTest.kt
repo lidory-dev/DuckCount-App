@@ -27,7 +27,10 @@ class GroupMembershipAnswerTest {
         assertEquals(GroupMembershipAnswer.DeletedMembers(userUuids = listOf(DAVE)), refusal)
     }
 
-    /** Another member's Commit got there first: the server stores one per epoch. */
+    /**
+     * Another member's Commit got there first, the server storing one per epoch, or the device has
+     * yet to acknowledge one sent to it before: either way the JSON names the group's epoch.
+     */
     @Test
     fun `a JSON 409 is a Commit for an epoch the group left`() = runBlocking<Unit> {
         val refusal = membershipRefusalOf(status = HttpStatusCode.Conflict, headers = headersOf()) {

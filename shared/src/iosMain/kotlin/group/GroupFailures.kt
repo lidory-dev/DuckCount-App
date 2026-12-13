@@ -197,8 +197,9 @@ internal suspend fun GroupCreationError.toOutcome(
 
 /**
  * A failed change to a group's members as the screen tells it, as for a creation, see [toOutcome],
- * and as Android's `toMembershipChangeError`: what the settings offer no change for, a change another
- * member's Commit came before, the device locking and the user's storage are [GroupFailure.UNKNOWN].
+ * and as Android's `toMembershipChangeError`: what the settings offer no change for, a change the
+ * server refused for its epoch twice, see [GroupMembershipError.Outdated], the device locking and
+ * the user's storage are [GroupFailure.UNKNOWN].
  */
 internal suspend fun GroupMembershipError.toOutcome(
     isOnline: Boolean,

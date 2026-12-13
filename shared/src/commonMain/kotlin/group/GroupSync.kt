@@ -2618,16 +2618,17 @@ class GroupSync internal constructor(
      * the user owns climbs back to [GroupDto.catchUpEpoch] whatever its due time and those
      * requests, see [catchUp].
      *
-     * Refused for its epoch, another member's Commit having taken it first, the group is read, see
-     * [drain], and the update made once more over that Commit if the group is still in step: once
-     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, the group noted
-     * in [behind], or over the server's limit, the groups after it wait for the next pass, which
-     * the sender booked, the next request faring no better, see [GroupMembershipSender]. A `404` to
-     * the first send of a routine update, a server that takes no update yet or a user removed since
-     * the listing, see [GroupApi.selfUpdate], fails nothing and pushes every renewal due within a
-     * day back to then, see [deferRenewals]; a catch-up's holds back that catch-up alone, see
-     * [catchUp]. When an update the server refused otherwise is due again, the sender decides;
-     * [renew] does for one the library refuses.
+     * Refused for its epoch, see [GroupMembershipError.Outdated], another member's Commit having
+     * taken it first or this device having yet to acknowledge one sent to it before, the group is
+     * read, see [drain], and the update made once more after that Commit if the group is still in
+     * step: once at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, the
+     * group noted in [behind], or over the server's limit, the groups after it wait for the next
+     * pass, which the sender booked, the next request faring no better, see
+     * [GroupMembershipSender]. A `404` to the first send of a routine update, a server that takes
+     * no update yet or a user removed since the listing, see [GroupApi.selfUpdate], fails nothing
+     * and pushes every renewal due within a day back to then, see [deferRenewals]; a catch-up's
+     * holds back that catch-up alone, see [catchUp]. When an update the server refused otherwise is
+     * due again, the sender decides; [renew] does for one the library refuses.
      *
      * The next sync is booked for the soonest renewal due, or catch-up held, later, see
      * [ResendScheduler], so that a device nothing else wakes renews on time all the same. Never one
@@ -2811,10 +2812,10 @@ class GroupSync internal constructor(
 
     /**
      * Renews the user's leaf in [group], in step with [listing], the user being [selfUuid], and once
-     * more should another member's Commit have taken its epoch first, once this device read it, see
-     * [renewLeaves], noting in [removed] and [behind] what reading it came to, see [drain]: unless
-     * reading it left the group out of step, see [standing], which a later pass renews once it is in
-     * step again.
+     * more should the server refuse it for its epoch, see [GroupMembershipError.Outdated], once this
+     * device read the Commit it was refused for, see [renewLeaves], noting in [removed] and
+     * [behind] what reading it came to, see [drain]: unless reading it left the group out of step,
+     * see [standing], which a later pass renews once it is in step again.
      *
      * Pending, the update is noted in [behind], as any change of the user's waiting on the server
      * is; but over the server's limit, the sender drops it until the limit lifts, see
@@ -3107,9 +3108,10 @@ private sealed interface LeafRenewal {
 /**
  * Whether a later pass may well build the update this kept from being made, see [GroupSync.renew]:
  * what says nothing of the update, the device locked, the user's storage, identity, vault or
- * contacts failing, or another member's Commit taking its epoch once more. Not the library refusing
- * to build it, which it does again for as long as the group stays as it is, as in a group an older
- * client let grow past the library's bounds.
+ * contacts failing, or the server refusing it for its epoch once more, see
+ * [GroupMembershipError.Outdated]. Not the library refusing to build it, which it does again for as
+ * long as the group stays as it is, as in a group an older client let grow past the library's
+ * bounds.
  */
 private fun GroupMembershipError.isPassing(): Boolean =
     when (this) {
@@ -3130,7 +3132,7 @@ private sealed interface DepartedRemoval {
     /** Made, or nothing to make now, or pending on the server, see [MembershipChangeOutcome]. */
     data object Made : DepartedRemoval
 
-    /** Refused for its epoch, another member's Commit having got there first. */
+    /** Refused for its epoch, see [GroupMembershipError.Outdated]. */
     data object Outdated : DepartedRemoval
 
     /** Not made, for [failure]. */

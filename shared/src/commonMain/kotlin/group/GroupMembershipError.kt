@@ -84,10 +84,12 @@ sealed interface GroupMembershipError : Error {
     data object TooManyMembers : GroupMembershipError
 
     /**
-     * Another member's Commit reached the server first, for the epoch this device built the
-     * change in, see [GroupMembershipAnswer.KeyGenerationNotCurrent], and the change was refused
-     * once more after the groups were synced: the group moved on again meanwhile, or the sync could
-     * not read that Commit. Nothing was written, and the same change can be asked for again.
+     * The server refused the change for the epoch this device built it in, see
+     * [GroupMembershipAnswer.KeyGenerationNotCurrent]: another member's Commit reached it first, or
+     * this device had yet to acknowledge a Commit sent to it before; a first send treats both alike.
+     * A change the user asked for was refused once more after the groups were synced: the group
+     * moved on again meanwhile, or the sync could not read that Commit. Nothing was written, and the
+     * same change can be asked for again.
      */
     data object Outdated : GroupMembershipError
 

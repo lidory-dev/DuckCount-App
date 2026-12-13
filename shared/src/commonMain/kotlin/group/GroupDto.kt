@@ -67,7 +67,9 @@ data class CreateGroupBody(
  * group, so that the same body sent again answers `409`, see
  * [database.data.local.entity.PendingMembershipChangeEntity]. A `410` names every new member with
  * no account, in a [DeletedInviteesResponse]. A Commit for an epoch the group has left is answered
- * the JSON `409` naming the one it is at, see [GroupMembershipAnswer.KeyGenerationNotCurrent].
+ * the JSON `409` naming the one it is at, see [GroupMembershipAnswer.KeyGenerationNotCurrent], and
+ * so is one from a device yet to acknowledge a Commit of the group sent to it before, naming the
+ * Commit's own epoch.
  */
 @Serializable
 data class AddGroupMembersBody(

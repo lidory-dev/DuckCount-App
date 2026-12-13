@@ -83,9 +83,10 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  * An update of the user's own leaf, which the sync makes of itself, see [GroupSync.renewLeaves],
  * waits on nothing it need not: a group is not read while a change of the user's is pending in it,
  * see [GroupSync.drainAll]. So it goes once the server says it was not stored, and the update is
- * due again: at once when another member's Commit took its epoch, for the sync to make it anew over
- * that Commit; once the server's limit lets one through again for a `429`, which the server answers
- * only once it checked the nonce and the epoch; and a day on for a refusal, see
+ * due again: at once when it was refused for its epoch, see
+ * [GroupMembershipAnswer.KeyGenerationNotCurrent], for the sync to make it anew once it read the
+ * Commit it was refused for; once the server's limit lets one through again for a `429`, which the
+ * server answers only once it checked the nonce and the epoch; and a day on for a refusal, see
  * [LEAF_RENEWAL_BACKOFF]. After a `404` to its first send, the group sync decides, see
  * [GroupSync.renewLeaves].
  *
