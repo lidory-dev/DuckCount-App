@@ -330,6 +330,14 @@ class GroupRejoiner internal constructor(
      * A GroupInfo refused for anything but its signer stops the group there for the pass: the tree
      * the server serves is not the one it lists, its listing read as the pass began and a Commit
      * stored since say, and every other GroupInfo is of the same epoch.
+     *
+     * Nothing is asked of the server while it lists the group at an epoch below the floor this
+     * device holds the rejoin to: every GroupInfo of it would be refused, see
+     * [MlsClient.rejoinGroup], which nothing a later pass does changes until the group climbs back
+     * there. That is a member whose device applied Commits the creator's replacement reverted, see
+     * [GroupSync.forgetReplaced], which waits for the creator's device to climb back to the highest
+     * epoch they reached, see [GroupDto.catchUpEpoch]: it is left for the group sync to ask again,
+     * keeping the request open, see [GroupRejoinPass.unanswered], with no failure.
      */
     private suspend fun rejoin(
         client: MlsClient,
@@ -339,6 +347,14 @@ class GroupRejoiner internal constructor(
         sealer: suspend () -> Result<KeyCopySealer, VaultError>,
         book: suspend () -> Result<MemberProfileBook, VaultError>,
     ): Rejoining {
+        val floor = rejoinFloorOf(group.uuid)
+
+        // The generation of the user's own copy of the key, which only their devices seal, is an epoch
+        // the server took too, a new phone's only floor.
+        val minEpoch = maxOf(floor?.minEpoch ?: 0, group.keyGeneration)
+
+        if (listing.keyGeneration < minEpoch) return Rejoining.Unanswered(failure = null)
+
         val publishers = when (val listed = listGroupInfos(group.uuid)) {
             is Result.Success -> listed.data.filter { it.epoch == listing.keyGeneration }
 
@@ -352,12 +368,6 @@ class GroupRejoiner internal constructor(
         // Commit removed yet, who are still in it.
         val expectedMembers = (listing.members.map { it.userUuid } + listing.departed.map { it.userUuid })
             .distinct() - selfUuid
-
-        val floor = rejoinFloorOf(group.uuid)
-
-        // The generation of the user's own copy of the key, which only their devices seal, is an epoch
-        // the server took too, a new phone's only floor.
-        val minEpoch = maxOf(floor?.minEpoch ?: 0, group.keyGeneration)
 
         val listedUuids = listing.members.mapTo(HashSet()) { it.userUuid }
 

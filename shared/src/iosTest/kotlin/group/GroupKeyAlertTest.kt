@@ -21,6 +21,7 @@ import mls.commitEpochOf
 import mls.encryptApplicationMessage
 import mls.holdsGroup
 import mls.inviteeKeyPackage
+import mls.rejoinGroupInfoIn
 import mls.removeMembersFrom
 import mls.rosterOf
 import uniffi.lib_duckcount.MlsClient
@@ -594,6 +595,63 @@ class GroupKeyAlertTest {
         assertEquals(setOf(ALICE, CAROL, DAVE), dave.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
     }
 
+    /**
+     * Alice removes Bob with a Commit for the epoch his update was built in, reverting his update
+     * and Carol's after it, both of which Carol's device applied: the group is back one epoch past
+     * it, below the floor Carol's device holds its rejoin to, the highest epoch it applied. Carol's
+     * device keeps its request and waits, a GroupInfo of that epoch not even fetched, and fails
+     * nothing, until Alice's device climbs back there, and rejoins from her GroupInfo then.
+     */
+    @Test
+    fun `a member whose floor is above a replacement that reverted two Commits waits for the creator to climb back`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            bobDevice.renew()
+            aliceDevice.sync()
+            carolDevice.sync()
+            carolDevice.renew()
+
+            assertEquals(3L, carolDevice.group().keyGeneration)
+
+            assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+            assertEquals(2L, server.generation)
+            assertEquals(3L, server.catchUpEpoch)
+
+            assertNull(carolDevice.sync().failure)
+            assertNull(carolDevice.group().mlsGroupId)
+            assertEquals(3L, carolDevice.floors.read(userUuid = CAROL).getValue(GROUP).minEpoch)
+            assertTrue(CAROL in server.requests)
+
+            // A GroupInfo of the epoch the replacement makes, as a device that has yet to climb back publishes it.
+            server.publish(userUuid = ALICE, groupInfo = alice.rejoinGroupInfoIn(mlsGroupId = creation.mlsGroupId).groupInfo)
+
+            repeat(2) {
+                assertNull(carolDevice.sync().failure)
+                assertNull(carolDevice.group().mlsGroupId)
+                assertTrue(CAROL in server.requests)
+            }
+
+            assertTrue(server.fetched.none { it.first == CAROL })
+
+            assertNull(aliceDevice.sync().failure)
+            assertEquals(3L, server.generation)
+            assertNull(server.catchUpEpoch)
+
+            assertNull(aliceDevice.sync().failure)
+            assertNull(carolDevice.sync().failure)
+
+            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(4L, carol.rosterOf(mlsGroupId = rejoined).epoch)
+            assertEquals(setOf(ALICE, CAROL), carol.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
+            assertEquals(listOf(CAROL to 3L), server.fetched.filter { it.first == CAROL })
+
+            assertNull(aliceDevice.sync().failure)
+            assertContentEquals(aliceDevice.group().groupKey, carolDevice.group().groupKey)
+        }
+
     /** A Commit this device took, handed back as its acknowledgement was lost, is no replacement. */
     @Test
     fun `a Commit handed back after its acknowledgement was lost is not taken for a replacement`() = runBlocking<Unit> {
@@ -865,6 +923,15 @@ class GroupKeyAlertTest {
         val departed = mutableListOf<DepartedMemberDto>()
         var generation = FIRST_KEY_GENERATION
 
+        /**
+         * The generation the group had reached before the owner's replacement took it back further,
+         * for the owner's device to climb back to, cleared once a Commit gets it there again.
+         */
+        var catchUpEpoch: Long? = null
+
+        /** Every GroupInfo fetched, by whom and of which epoch. */
+        val fetched = mutableListOf<Pair<String, Long>>()
+
         /** Who asks for a GroupInfo now, and every request taken, in order. */
         val requests = mutableSetOf<String>()
         val requested = mutableListOf<String>()
@@ -902,6 +969,8 @@ class GroupKeyAlertTest {
             commits += generation to uuid
             generation += 1
             groupInfos.clear()
+
+            if (catchUpEpoch?.let { generation >= it } == true) catchUpEpoch = null
 
             (members - senderUuid).forEach { userUuid ->
                 waitingFor(userUuid) += groupMessageOf(
@@ -955,11 +1024,12 @@ class GroupKeyAlertTest {
          * The owner's replacement: every Commit from the epoch it names on undone, its message dropped
          * for whoever has yet to fetch it, and the links of the generations it led to, the group back
          * at that epoch, and the owner's stored in their place, for every current member, those it
-         * removes included.
+         * removes included, the generation reached before it listed to climb back to.
          */
         fun replace(senderUuid: String, body: ReplaceGroupCommitBody): GroupMembershipAnswer {
             replacements += body
 
+            val reached = generation
             val reverted = commits.filter { it.first >= body.replacesEpoch }.map { it.second }.toSet()
 
             queues.values.forEach { queue -> queue.removeAll { it.uuid in reverted } }
@@ -972,6 +1042,8 @@ class GroupKeyAlertTest {
                 stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = senderUuid, departedMemberUuids = emptyList())
                 members -= body.removedMemberUuids.toSet()
                 requests -= body.removedMemberUuids.toSet()
+
+                if (reached > generation) catchUpEpoch = maxOf(catchUpEpoch ?: 0, reached)
 
                 GroupMembershipAnswer.Made
             }
@@ -1035,6 +1107,8 @@ class GroupKeyAlertTest {
 
             val groupInfo = groupInfos[publisherUuid] ?: return Result.Error(NetworkError.NOT_FOUND)
 
+            fetched += userUuid to generation
+
             return Result.Success(
                 GroupInfoDto(publisherUuid = publisherUuid, epoch = generation, groupInfo = Base64.Default.encode(groupInfo)),
             )
@@ -1075,7 +1149,10 @@ class GroupKeyAlertTest {
                 memberUuids = members.toList(),
                 keyGeneration = generation,
                 departed = departed.toList(),
-            ).copy(groupInfoWanted = (requests - userUuid).isNotEmpty() && userUuid !in groupInfos)
+            ).copy(
+                groupInfoWanted = (requests - userUuid).isNotEmpty() && userUuid !in groupInfos,
+                catchUpEpoch = catchUpEpoch,
+            )
 
             return listOf(keyCopiesOf(userUuid).listing(listed))
         }
@@ -1330,6 +1407,7 @@ class GroupKeyAlertTest {
             readMemberNames = { Result.Success(Unit) },
             backUpMemberProfiles = { Result.Success(Unit) },
             handOutProfileKey = { Result.Success(Unit) },
+            renewLeaf = changer::renewLeafUnderGroupsLock,
             keyAlerts = { alerts.values.toList() },
             recordKeyAlert = { alert -> (alert.groupUuid !in alerts).also { if (it) alerts[alert.groupUuid] = alert } },
             deleteKeyAlert = { alerts.remove(it) },

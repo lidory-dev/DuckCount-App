@@ -1167,10 +1167,14 @@ class GroupSync internal constructor(
      * Deletes the MLS state [mlsGroupId] of [group], whose device took a Commit for [epoch] that the
      * server replaced with another for the same epoch, see [GroupReading.replacedEpoch], and has the
      * group rejoined as one brought back after a log-out, by the rest of this very pass, see
-     * [GroupRejoiner], from a GroupInfo of the epoch the server is at, no earlier than the one the
-     * replacement makes. Every Commit of the branch the server dropped is undone there with the keys
-     * of the epochs it led to, see [GroupDao.forgetReplacedBranch]: the group is under keys its
-     * creator's device lacks, and anything it sealed there no member could read. Returns what kept
+     * [GroupRejoiner], from a GroupInfo of the epoch the server is at, no earlier than the highest
+     * epoch this device applied, see [RejoinFloors.keepFor]. The replacement takes the group back to
+     * one epoch past [epoch] however many Commits it reverted, so that past one the server stands
+     * below that floor, and the rejoin waits, its request kept open, until the creator's device
+     * climbs back there, see [GroupDto.catchUpEpoch]. Every Commit of the branch the server
+     * dropped is undone there with the keys of the epochs it led to, see
+     * [GroupDao.forgetReplacedBranch]: the group is under keys its creator's device lacks, and
+     * anything it sealed there no member could read. Returns what kept
      * it from being done, the state left for the next sync, which reads the replacement again. A
      * process that does not live from the deletion to the forgetting leaves a state gone that the
      * database still names, which the next sync forgets, see [forgetDeleted], the floor kept first.
