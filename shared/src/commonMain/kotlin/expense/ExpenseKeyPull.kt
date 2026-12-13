@@ -186,9 +186,12 @@ class ExpenseKeyPull internal constructor(
                         // server served for them, so the rows wait until they are pinned.
                         DirectSendError.Channel(DirectChannelError.NotPinned) -> Unit
 
-                        // Somebody whose identity is in doubt, who is not asked for anything until
-                        // that is settled, which no retry does.
-                        DirectSendError.Channel(DirectChannelError.IdentityChanged) -> Unit
+                        // Somebody whose identity is in doubt, or whose key the user has yet to
+                        // verify, who is not asked for anything until that is settled, which no
+                        // retry does.
+                        DirectSendError.Channel(DirectChannelError.IdentityChanged),
+                        DirectSendError.Channel(DirectChannelError.KeyChanged),
+                            -> Unit
 
                         // Past what the user may send this creditor, their rows stay due and
                         // the next creditor is asked; past what the user may send everybody,

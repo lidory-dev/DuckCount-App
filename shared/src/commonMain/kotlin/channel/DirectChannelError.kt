@@ -39,6 +39,14 @@ sealed interface DirectChannelError : Error {
     data object IdentityChanged : DirectChannelError
 
     /**
+     * The channel to the peer waits on a key-change alert, see
+     * [database.data.local.entity.ChannelKeyAlertEntity]: its tree holds them under a key the user
+     * has yet to verify, which nothing goes to, see [message.DirectMessageSender.send]. Not final:
+     * once the user settles it, what was owed goes out, or the peer is blocked.
+     */
+    data object KeyChanged : DirectChannelError
+
+    /**
      * There is no reaching the peer right now: they have published no key package, their
      * account is gone, or what the server served is not one this build can use, one whose
      * lifetime has run out included.

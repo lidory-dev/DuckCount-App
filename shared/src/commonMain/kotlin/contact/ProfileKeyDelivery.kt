@@ -141,10 +141,12 @@ class ProfileKeyDelivery internal constructor(
                     // after any other failure, but this is not reported.
                     DirectSendError.Network(NetworkError.NOT_FOUND) -> Unit
 
-                    // Somebody this device no longer has pinned, or whose identity is in doubt.
-                    // No retry changes either, so the key waits until that does.
+                    // Somebody this device no longer has pinned, or whose identity is in doubt, or
+                    // whose key the user has yet to verify. No retry changes either, so the key
+                    // waits until that does.
                     DirectSendError.Channel(DirectChannelError.NotPinned),
                     DirectSendError.Channel(DirectChannelError.IdentityChanged),
+                    DirectSendError.Channel(DirectChannelError.KeyChanged),
                         -> Unit
 
                     is DirectSendError.RateLimited -> {

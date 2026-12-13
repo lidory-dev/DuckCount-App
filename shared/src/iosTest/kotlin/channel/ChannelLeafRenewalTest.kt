@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import message.DirectMessageEnvelope
 import message.DirectMessageHandler
 import message.DirectMessageHandling
+import message.DirectMessageSender
+import message.DirectSendError
 import message.DirectMessageSync
 import message.DirectMessageSyncError
 import message.ResendsBooked
@@ -1134,6 +1136,38 @@ class ChannelLeafRenewalTest {
         assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
     }
 
+    /**
+     * Nothing goes to Bob while his key in their channel waits to be verified, the key to Alice's
+     * profile she owes him included: once she confirms his key, it goes out, and he reads it.
+     */
+    @Test
+    fun `nothing is sent to a peer whose key waits to be verified until the user confirms it`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        val owed = "Alice's profile key".encodeToByteArray()
+
+        assertEquals(
+            Result.Error(DirectSendError.Channel(DirectChannelError.KeyChanged)),
+            aliceDevice.sender.send(recipientUserUuid = BOB, payload = owed),
+        )
+        assertTrue(server.waitingFor(BOB).isEmpty())
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber))
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sender.send(recipientUserUuid = BOB, payload = owed))
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertTrue("Alice's profile key" in bobDevice.offered)
+    }
+
     /** Alice found Bob's key not genuine: the pin stays, the channel goes, and Bob is blocked. */
     @Test
     fun `a peer's key found not genuine has the channel deleted and the peer blocked`() = runBlocking<Unit> {
@@ -1385,6 +1419,28 @@ class ChannelLeafRenewalTest {
             renewLeaves = renewal::renewDue,
             alertedPeers = database.keyAlertDao::getAlertedPeerUuids,
             recordKeyAlert = database.keyAlertDao::recordChannelAlert,
+        )
+
+        /** What sends the peer a message, as any direct message goes, in the channel stored. */
+        val sender = DirectMessageSender(
+            ensureChannel = { peerUuid ->
+                database.directChannelDao.get(peerUuid = peerUuid)?.mlsGroupId
+                    ?.let { Result.Success(DirectChannel(mlsGroupId = it, welcome = null)) }
+                    ?: Result.Error(DirectChannelError.Unreachable)
+            },
+            noteWelcomeAttached = {},
+            hasKeyAlert = { peerUuid -> database.keyAlertDao.getChannelAlert(peerUuid = peerUuid) != null },
+            encrypt = { mlsGroupId, payload ->
+                Result.Success(client.encryptApplicationMessage(mlsGroupId = mlsGroupId, payload = payload))
+            },
+            post = { body ->
+                server.post(sender = userUuid, body = body)
+
+                Result.Success(Unit)
+            },
+            postCommit = { error("Not used here") },
+            listWaiting = { error("Not used here") },
+            receiveAccountDeletion = {},
         )
 
         val keyAlerts = ChannelKeyAlerts(

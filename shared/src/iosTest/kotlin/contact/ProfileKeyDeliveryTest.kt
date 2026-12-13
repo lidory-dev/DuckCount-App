@@ -172,6 +172,21 @@ class ProfileKeyDeliveryTest {
         assertEquals(currentHash, contacts.handedTo(CAROL))
     }
 
+    /**
+     * A contact whose conversation waits on a key-change alert waits too, unreported, the others
+     * handed theirs meanwhile: once the user settles it, the next pass hands them the key.
+     */
+    @Test
+    fun `a contact whose key waits to be verified waits`() = runBlocking<Unit> {
+        val contacts = ContactsOf(contact(ALICE, handed = olderHash), contact(BOB, handed = olderHash))
+        val sends = Sends(ALICE to Result.Error(DirectSendError.Channel(DirectChannelError.KeyChanged)))
+
+        assertIs<Result.Success<Unit>>(delivery(contacts, sends).handOut())
+
+        assertEquals(olderHash, contacts.handedTo(ALICE))
+        assertEquals(currentHash, contacts.handedTo(BOB))
+    }
+
     /** Sending more only pushes the count further past the limit: the rest wait for it to reopen. */
     @Test
     fun `past the user's own limit the pass stops and is booked again for when it reopens`() = runBlocking<Unit> {

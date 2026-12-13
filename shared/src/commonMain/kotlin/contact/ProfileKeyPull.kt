@@ -198,11 +198,13 @@ class ProfileKeyPull internal constructor(
                 }
 
                 // No channel could be built to them, which the account being gone is answered with
-                // too; somebody the vault gave back unpinned; somebody whose identity is in doubt.
-                // None is anything a retry soon would change, or anything to report.
+                // too; somebody the vault gave back unpinned; somebody whose identity is in doubt,
+                // or whose key the user has yet to verify. None is anything a retry soon would
+                // change, or anything to report.
                 DirectSendError.Channel(DirectChannelError.Unreachable),
                 DirectSendError.Channel(DirectChannelError.NotPinned),
                 DirectSendError.Channel(DirectChannelError.IdentityChanged),
+                DirectSendError.Channel(DirectChannelError.KeyChanged),
                     -> pendingProfileKeyDao.markRequested(userUuid = row.userUuid, requestedAt = now)
 
                 // A contact the server knows nothing of, which says nothing of their account, see

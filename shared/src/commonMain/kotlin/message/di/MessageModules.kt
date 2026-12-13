@@ -14,6 +14,7 @@ val messageModule = module {
             directChannelRepository = get(),
             mlsIdentityRepository = get(),
             contactRepository = get(),
+            keyAlertDao = get(),
         )
     }
 

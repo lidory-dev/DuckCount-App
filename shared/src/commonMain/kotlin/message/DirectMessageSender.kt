@@ -3,6 +3,7 @@ package message
 import channel.DirectChannel
 import channel.DirectChannelError
 import channel.DirectChannelRepository
+import database.data.local.dao.KeyAlertDao
 import database.data.remote.ChannelCommitAnswer
 import database.data.remote.DirectMessageApi
 import database.data.remote.DirectMessageKindDto
@@ -42,8 +43,13 @@ import util.Result
  * which finds the account gone and nothing of theirs left. The server not saying what is waiting
  * leaves them to those too.
  *
+ * Nothing goes to a peer whose channel waits on a key-change alert, see
+ * [DirectChannelError.KeyChanged]: as no group under an alert is written in, nothing is sealed to a
+ * key the user has yet to verify.
+ *
  * [ensureChannel] and [noteWelcomeAttached] are [DirectChannelRepository.ensureChannel] and
- * [DirectChannelRepository.noteWelcomeAttached], [encrypt] opens the user's MLS client and
+ * [DirectChannelRepository.noteWelcomeAttached], [hasKeyAlert] is whether
+ * [KeyAlertDao.getChannelAlert] finds one, [encrypt] opens the user's MLS client and
  * encrypts with it, see [encryptIn], [post] and [postCommit] are [DirectMessageApi.sendDirectMessage]
  * and [DirectMessageApi.sendChannelCommit], [listWaiting] is [DirectMessageApi.getDirectMessages]
  * and [receiveAccountDeletion] is [ContactRepository.receiveAccountDeletion], or what a test stands
@@ -52,6 +58,7 @@ import util.Result
 class DirectMessageSender internal constructor(
     private val ensureChannel: suspend (peerUuid: String) -> Result<DirectChannel, DirectChannelError>,
     private val noteWelcomeAttached: suspend (peerUuid: String) -> Unit,
+    private val hasKeyAlert: suspend (peerUuid: String) -> Boolean = { false },
     private val encrypt: suspend (mlsGroupId: ByteArray, payload: ByteArray) -> Result<ByteArray, DirectSendError>,
     private val post: suspend (body: SendDirectMessageBody) -> EmptyResult<SendDirectMessageError>,
     private val postCommit: suspend (body: SendDirectMessageBody) -> ChannelCommitAnswer,
@@ -63,9 +70,11 @@ class DirectMessageSender internal constructor(
         directChannelRepository: DirectChannelRepository,
         mlsIdentityRepository: MlsIdentityRepository,
         contactRepository: ContactRepository,
+        keyAlertDao: KeyAlertDao,
     ) : this(
         ensureChannel = directChannelRepository::ensureChannel,
         noteWelcomeAttached = directChannelRepository::noteWelcomeAttached,
+        hasKeyAlert = { peerUuid -> keyAlertDao.getChannelAlert(peerUuid = peerUuid) != null },
         encrypt = { mlsGroupId, payload ->
             encryptIn(mlsIdentityRepository = mlsIdentityRepository, mlsGroupId = mlsGroupId, payload = payload)
         },
@@ -80,12 +89,17 @@ class DirectMessageSender internal constructor(
      *
      * The channel's pending Welcome rides along while the recipient has not been seen in
      * the group, which is what lets somebody who logged out be reached again.
+     *
+     * Refused before any channel is looked at while the channel to them waits on a key-change
+     * alert, see [DirectChannelError.KeyChanged].
      */
     suspend fun send(
         recipientUserUuid: String,
         payload: ByteArray,
         kind: DirectMessageKindDto = DirectMessageKindDto.MESSAGE,
     ): EmptyResult<DirectSendError> {
+        if (hasKeyAlert(recipientUserUuid)) return Result.Error(DirectSendError.Channel(DirectChannelError.KeyChanged))
+
         val channel = when (val ensured = ensureChannel(recipientUserUuid)) {
             is Result.Success -> ensured.data
             is Result.Error -> return Result.Error(DirectSendError.Channel(ensured.error))
