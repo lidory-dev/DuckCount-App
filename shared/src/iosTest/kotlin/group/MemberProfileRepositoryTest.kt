@@ -184,6 +184,31 @@ class MemberProfileRepositoryTest {
     }
 
     /**
+     * A member whose key the user verified, which the Commit adding them back held them under, is
+     * held against a rejoin of the group no more, the rest of its record as it was, see
+     * [MemberProfileRepository.readmit]; written once, the vault holding it already then.
+     */
+    @Test
+    fun `a member readmitted is held against the group's rejoin no more`() = runBlocking<Unit> {
+        heldKeys = listOf(signatureKey(GROUP, NINA, ninaSignatureKey))
+        records = mapOf(GROUP to RejoinRecordUpdate(ownerUuid = NINA, removedMemberUuids = setOf(PAUL, CAROL), memberUuids = setOf(NINA)))
+
+        assertIs<Result.Success<Unit>>(members.backUp())
+
+        val written = vault.writes
+
+        assertIs<Result.Success<Unit>>(members.readmit(groupUuid = GROUP, ownerUuid = NINA, memberUuid = PAUL))
+
+        assertEquals(setOf(CAROL), vault.book.rejoinRecordOf(groupUuid = GROUP)?.removedMembers)
+        assertEquals(NINA, vault.book.rejoinRecordOf(groupUuid = GROUP)?.ownerUuid)
+        assertContentEquals(ninaSignatureKey, vault.book.memberKeysOf(groupUuid = GROUP)[NINA])
+        assertEquals(written + 1, vault.writes)
+
+        assertIs<Result.Success<Unit>>(members.readmit(groupUuid = GROUP, ownerUuid = NINA, memberUuid = PAUL))
+        assertEquals(written + 1, vault.writes)
+    }
+
+    /**
      * Brought back after a log-out, a group has no tree on this device, so the database lists
      * nobody for it: what the vault holds is all there is to rejoin it from.
      */

@@ -66,7 +66,7 @@ private fun KeyAlertError.toKeyChangeFailure(isOnline: Boolean): KeyChangeFailur
 
     is KeyAlertError.Contacts -> KeyChangeFailure.BACKUP
     KeyAlertError.KeyChanged -> KeyChangeFailure.KEY_CHANGED
-    is KeyAlertError.Leave, is KeyAlertError.Membership ->
+    is KeyAlertError.Leave, is KeyAlertError.Membership, is KeyAlertError.Vault ->
         if (isOnline) KeyChangeFailure.SERVER_UNREACHABLE else KeyChangeFailure.NO_INTERNET
 
     KeyAlertError.NoAlert,

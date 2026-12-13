@@ -39,7 +39,7 @@ private fun KeyAlertError.messageRes(isOnline: Boolean): Int = when (this) {
     is KeyAlertError.Network -> error.messageRes(isOnline = isOnline)
     is KeyAlertError.Contacts -> androidUiR.string.key_change_error_backup
     KeyAlertError.KeyChanged -> androidUiR.string.key_change_error_key_changed
-    is KeyAlertError.Leave, is KeyAlertError.Membership ->
+    is KeyAlertError.Leave, is KeyAlertError.Membership, is KeyAlertError.Vault ->
         if (isOnline) androidUiR.string.key_change_error_server else androidUiR.string.key_change_error_no_internet
 
     KeyAlertError.NoAlert,

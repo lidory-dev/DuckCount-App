@@ -21,6 +21,7 @@ import mls.commitEpochOf
 import mls.encryptApplicationMessage
 import mls.holdsGroup
 import mls.inviteeKeyPackage
+import mls.removeMembersFrom
 import mls.rosterOf
 import uniffi.lib_duckcount.MlsClient
 import util.EmptyResult
@@ -243,6 +244,54 @@ class GroupKeyAlertTest {
         assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
         assertNotNull(aliceDevice.alerts[GROUP])
         assertNotNull(aliceDevice.group().mlsGroupId)
+    }
+
+    /**
+     * Carol pinned Dave's first key, and took Alice's Commits adding him and then removing him: her
+     * tree holds him as removed. She refuses the Commit adding him back under his new key, and once
+     * she verified it, neither her phone's floor nor her vault holds the rejoin against him any more,
+     * and she rejoins the group from the GroupInfo of Bob, whom she pinned and who pins no key for
+     * Dave, Dave in it.
+     */
+    @Test
+    fun `a member added back under a key found genuine is held against the rejoin no more`() = runBlocking<Unit> {
+        carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
+        carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+        aliceSeatsDave()
+        assertNull(carolDevice.sync().failure)
+        assertNull(bobDevice.sync().failure)
+
+        aliceRemovesDave()
+        assertNull(carolDevice.sync().failure)
+        assertNull(bobDevice.sync().failure)
+
+        val newDave = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
+
+        alice.pinInstead(userUuid = DAVE, signatureKey = newDave.signaturePublicKey())
+        bob.clearIdentityPin(userUuid = DAVE)
+
+        aliceSeatsDave(daveClient = newDave)
+
+        assertNull(carolDevice.sync().failure)
+        assertEquals(DAVE, carolDevice.alerts[GROUP]?.memberUuid)
+
+        assertEquals(KeyToVerify.Waiting, carolDevice.keyToVerify())
+        assertNull(bobDevice.sync().failure)
+
+        val found = assertIs<KeyToVerify.Found>(carolDevice.keyToVerify())
+
+        assertEquals(newDave.safetyNumberForKey(peerUserUuid = CAROL, peerSignatureKey = carol.signaturePublicKey()), found.safetyNumber)
+        assertEquals(Result.Success(Unit), carolDevice.confirm(safetyNumber = found.safetyNumber))
+
+        assertEquals(listOf(GROUP to DAVE), carolDevice.readmitted)
+        assertFalse(DAVE in carolDevice.floors.read(userUuid = CAROL).getValue(GROUP).removedMembers)
+
+        assertNull(carolDevice.sync().failure)
+
+        val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+        assertEquals(setOf(ALICE, BOB, CAROL, DAVE), carol.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
     }
 
     /**
@@ -730,19 +779,33 @@ class GroupKeyAlertTest {
         }
 
     /**
-     * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], apart from her device's
-     * sync, his device standing nowhere.
+     * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], under the key of
+     * [daveClient], apart from her device's sync, his device standing nowhere.
      */
-    private suspend fun aliceSeatsDave(on: Server = server, mlsGroupId: ByteArray = creation.mlsGroupId) {
+    private suspend fun aliceSeatsDave(
+        on: Server = server,
+        mlsGroupId: ByteArray = creation.mlsGroupId,
+        daveClient: MlsClient = dave,
+    ) {
         val added = alice.addMembersTo(
             mlsGroupId = mlsGroupId,
-            invitees = listOf(dave.inviteeKeyPackage()),
+            invitees = listOf(daveClient.inviteeKeyPackage()),
             welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
         )
 
         alice.applyPendingCommitIn(mlsGroupId = mlsGroupId, groupUuid = on.groupUuid)
 
         on.seats(userUuid = DAVE, commit = added.commit, welcome = added.welcome)
+    }
+
+    /** Alice removes Dave from her group, apart from her device's sync. */
+    private suspend fun aliceRemovesDave() {
+        val commit = alice.removeMembersFrom(mlsGroupId = creation.mlsGroupId, userUuids = listOf(DAVE))
+
+        alice.applyPendingCommitIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
+
+        server.stores(commit = commit, senderUuid = ALICE, departedMemberUuids = emptyList())
+        server.members -= DAVE
     }
 
     /**
@@ -1050,6 +1113,9 @@ class GroupKeyAlertTest {
         val owedLeaves = mutableSetOf<String>()
         val floors = InMemoryRejoinFloorStore()
 
+        /** Every member the vault's rejoin record of a group was to hold nothing against, see [GroupKeyAlerts.confirm]. */
+        val readmitted = mutableListOf<Pair<String, String>>()
+
         /** Every pin changed, and every vault pin replaced, see [GroupKeyAlerts.confirm]. */
         val repinned = mutableListOf<Pair<String, ByteArray>>()
         val vaultRepins = mutableListOf<Triple<String, ByteArray, ByteArray>>()
@@ -1268,7 +1334,7 @@ class GroupKeyAlertTest {
             recordKeyAlert = { alert -> (alert.groupUuid !in alerts).also { if (it) alerts[alert.groupUuid] = alert } },
             deleteKeyAlert = { alerts.remove(it) },
             takenCommit = { groupUuid, generation -> keysOf(groupUuid)[generation] },
-            keepRejoinFloor = rejoinFloors::keepFor,
+            keepRejoinFloor = { groupUuid, minEpoch -> rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch) },
             rejoinFloorOf = rejoinFloors::of,
             forgetReplacedBranch = { groupUuid, epoch ->
                 check(!stopsAsBranchIsForgotten.also { stopsAsBranchIsForgotten = false }) { "The device stopped." }
@@ -1329,10 +1395,14 @@ class GroupKeyAlertTest {
             listGroupInfos = { groupUuid -> serverOf(groupUuid).groupInfos(userUuid = userUuid) },
             groupInfoOf = { groupUuid, publisherUuid -> serverOf(groupUuid).groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
             requestRejoin = { groupUuid -> serverOf(groupUuid).requestRejoin(userUuid = userUuid) },
-            keepRejoinFloor = { groupUuid, minEpoch ->
+            keepRejoinFloor = { groupUuid, minEpoch, readmitted ->
                 check(!locksAsFloorIsKept.also { locksAsFloorIsKept = false }) { "The device is locked." }
 
-                rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch)
+                rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch, readmitted = readmitted)
+            },
+            readmitInVault = { groupUuid, _, memberUuid ->
+                readmitted += groupUuid to memberUuid
+                Result.Success(Unit)
             },
             forgetForRejoin = { groupUuid ->
                 check(!stopsAsGroupIsForgotten.also { stopsAsGroupIsForgotten = false }) { "The device stopped." }

@@ -317,6 +317,30 @@ class MemberProfileRepository internal constructor(
         return Result.Success(Unit)
     }
 
+    /**
+     * Has the vault's rejoin record of the group [groupUuid], whose creator is [ownerUuid], hold its
+     * rejoin against [memberUuid] no more, see [MemberProfileBook.rejoinRecordOf], as the backup does
+     * for a member a tree holds again, see [MemberProfileBook.withMemberKeys]: the user verified the
+     * key the Commit this device refused held them under, which may be the one adding them back, see
+     * [GroupKeyAlerts]. Written only when that changes the vault, a record held for none made then.
+     */
+    suspend fun readmit(groupUuid: String, ownerUuid: String, memberUuid: String): EmptyResult<VaultError> =
+        backUpMutex.withLock {
+            whileContended {
+                memberProfileVault.updateGroupMemberKeys(
+                    changed = emptyMap(),
+                    forgotten = emptySet(),
+                    records = mapOf(
+                        groupUuid to RejoinRecordUpdate(
+                            ownerUuid = ownerUuid,
+                            removedMemberUuids = emptySet(),
+                            memberUuids = setOf(memberUuid),
+                        ),
+                    ),
+                )
+            }
+        }
+
     /** Writes [added] into the vault, see [whileContended]. */
     private suspend fun write(added: Map<String, VaultMemberProfile>): EmptyResult<VaultError> =
         whileContended { memberProfileVault.updateMemberProfiles(added = added) }

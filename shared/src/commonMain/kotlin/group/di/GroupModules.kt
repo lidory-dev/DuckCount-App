@@ -235,6 +235,7 @@ val groupModule = module {
             contactRepository = get(),
             groupApi = get(),
             rejoinFloors = get(),
+            memberProfileRepository = get(),
             groupLeaver = get(),
             groupMembershipChanger = get(),
         )

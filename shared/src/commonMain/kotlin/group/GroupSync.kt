@@ -502,7 +502,7 @@ class GroupSync internal constructor(
         recordKeyAlert = keyAlertDao::recordGroupAlert,
         deleteKeyAlert = keyAlertDao::deleteGroupAlert,
         takenCommit = groupDao::getKey,
-        keepRejoinFloor = rejoinFloors::keepFor,
+        keepRejoinFloor = { groupUuid, minEpoch -> rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch) },
         forgetReplacedBranch = groupDao::forgetReplacedBranch,
         rejoinFloorOf = rejoinFloors::of,
         rebuildWakeList = wakeList::rebuild,

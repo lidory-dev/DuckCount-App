@@ -174,9 +174,14 @@ class RejoinFloors internal constructor(
      * was refused for, see [GroupKeyAlerts], or the server replaced the Commit this device took
      * there, see [GroupSync]. Nothing for a group the database no longer holds.
      *
+     * [readmitted], the member whose key the user pinned anew, is no longer among those the rejoin is
+     * held against, see [RejoinFloor.removedMembers]: the refused Commit may be the one adding them
+     * back, which this device never took, its tree holding them as removed still. Every GroupInfo
+     * holding them under another key than the one pinned now is refused all the same.
+     *
      * Throws [IllegalStateException] when the device is locked, as every read of the vault does.
      */
-    suspend fun keepFor(groupUuid: String, minEpoch: Long) {
+    suspend fun keepFor(groupUuid: String, minEpoch: Long, readmitted: String? = null) {
         val selfUuid = userUuid() ?: return
         val group = groups().firstOrNull { it.uuid == groupUuid } ?: return
         val kept = store.read(userUuid = selfUuid)
@@ -185,7 +190,7 @@ class RejoinFloors internal constructor(
 
         val raised = RejoinFloor(
             minEpoch = maxOf(floor.minEpoch, minEpoch),
-            removedMembers = floor.removedMembers,
+            removedMembers = floor.removedMembers - setOfNotNull(readmitted),
             members = floor.members,
             ownerUuid = floor.ownerUuid,
         )

@@ -30,6 +30,7 @@ import util.EmptyResult
 import util.Error
 import util.NetworkError
 import util.Result
+import vault.VaultError
 import kotlin.io.encoding.Base64
 
 /** A key-change alert in a group, as the user is shown it, see [GroupKeyAlerts]. */
@@ -118,6 +119,13 @@ sealed interface KeyAlertError : Error {
     /** There is no key to pin, see [KeyToVerify.NothingToVerify]. Nothing was settled. */
     data object NothingToVerify : KeyAlertError
 
+    /**
+     * The vault's rejoin record of the group could not be updated, see
+     * [MemberProfileRepository.readmit]: the key is pinned, and the group not deleted yet, for the
+     * user to finish, see [KeyToVerify.Trusted], which tries again.
+     */
+    data class Vault(val error: VaultError) : KeyAlertError
+
     /** Leaving the group failed, see [GroupLeaver]. */
     data class Leave(val error: GroupLeaveError) : KeyAlertError
 
@@ -147,12 +155,15 @@ sealed interface KeyAlertError : Error {
  *    library, and the block a conflict over them put up lifted, see [ContactRepository.repin] and
  *    [MlsIdentityRepository.repin], before the group's MLS state is deleted for the group sync to rejoin
  *    it from a GroupInfo of the epoch the server is at, no earlier than the one the Commit makes,
- *    see [GroupRejoiner]: the rejoin holds every leaf to the pins. A pin holds across every group, so
- *    every other alert naming the member goes, see [KeyAlertDao.deleteOtherAlertsNaming], for the
- *    Commit each held to be read again under the new pin; and any other group whose tree still holds
- *    the key cleared raises the same alert at that member's next Commit there. A key the device
- *    pins already, though it did not as the Commit was refused, is settled the same way, without
- *    digits, see [finish].
+ *    see [GroupRejoiner]: the rejoin holds every leaf to the pins. The member is held against it
+ *    no more, in the floor this device keeps and in the vault's record, see [RejoinFloors.keepFor]
+ *    and [MemberProfileRepository.readmit]: the Commit may be the creator's adding them back, which
+ *    this device refused and so never took, its tree holding them as removed. A pin holds across
+ *    every group, so every other alert naming the member goes, see
+ *    [KeyAlertDao.deleteOtherAlertsNaming], for the Commit each held to be read again under the new
+ *    pin; and any other group whose tree still holds the key cleared raises the same alert at that
+ *    member's next Commit there. A key the device pins already, though it did not as the Commit was
+ *    refused, is settled the same way, without digits, see [finish].
  * 4. They do not, see [reject]: somebody stands between the two users, and the pin stays. The user
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
@@ -169,7 +180,8 @@ sealed interface KeyAlertError : Error {
  * [verifiedSafetyNumber] is [ContactDao.get]'s, [client] and [repin] are those of
  * [MlsIdentityRepository], [repinInVault] is [ContactRepository.repin], [listGroups],
  * [listGroupInfos], [groupInfoOf] and [requestRejoin] are those of [GroupApi], [keepRejoinFloor] is
- * [RejoinFloors.keepFor], [forgetForRejoin] is [GroupDao.forgetForRejoin], [leave] is
+ * [RejoinFloors.keepFor], [readmitInVault] is [MemberProfileRepository.readmit], [forgetForRejoin]
+ * is [GroupDao.forgetForRejoin], [leave] is
  * [GroupLeaver.leave] and [removeMember] is [GroupMembershipChanger.replaceUnderGroupsLock], or what
  * a test stands in for any of them.
  */
@@ -193,7 +205,8 @@ class GroupKeyAlerts internal constructor(
     private val listGroupInfos: suspend (groupUuid: String) -> Result<List<GroupInfoPublisherDto>, NetworkError>,
     private val groupInfoOf: suspend (groupUuid: String, publisherUuid: String) -> Result<GroupInfoDto, NetworkError>,
     private val requestRejoin: suspend (groupUuid: String) -> EmptyResult<NetworkError>,
-    private val keepRejoinFloor: suspend (groupUuid: String, minEpoch: Long) -> Unit,
+    private val keepRejoinFloor: suspend (groupUuid: String, minEpoch: Long, readmitted: String) -> Unit,
+    private val readmitInVault: suspend (groupUuid: String, ownerUuid: String, memberUuid: String) -> EmptyResult<VaultError>,
     private val forgetForRejoin: suspend (groupUuid: String) -> Unit,
     private val leave: suspend (groupUuid: String) -> Result<Unit, GroupLeaveError>,
     private val removeMember: suspend (
@@ -210,6 +223,7 @@ class GroupKeyAlerts internal constructor(
         contactRepository: ContactRepository,
         groupApi: GroupApi,
         rejoinFloors: RejoinFloors,
+        memberProfileRepository: MemberProfileRepository,
         groupLeaver: GroupLeaver,
         groupMembershipChanger: GroupMembershipChanger,
     ) : this(
@@ -228,7 +242,10 @@ class GroupKeyAlerts internal constructor(
         listGroupInfos = groupApi::listGroupInfos,
         groupInfoOf = groupApi::groupInfoOf,
         requestRejoin = groupApi::requestRejoin,
-        keepRejoinFloor = rejoinFloors::keepFor,
+        keepRejoinFloor = { groupUuid, minEpoch, readmitted ->
+            rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch, readmitted = readmitted)
+        },
+        readmitInVault = memberProfileRepository::readmit,
         forgetForRejoin = groupDao::forgetForRejoin,
         leave = groupLeaver::leave,
         removeMember = groupMembershipChanger::replaceUnderGroupsLock,
@@ -417,17 +434,24 @@ class GroupKeyAlerts internal constructor(
 
     /**
      * Has the group of [held], whose alert's member this device pins the key the group holds for
-     * now, rejoined, see [GroupKeyAlerts]: every other alert naming the member goes, the rejoin floor
-     * is kept past the refused Commit's epoch, the MLS state deleted and forgotten, the alert with it,
-     * and a GroupInfo asked for. Each step is one a settling cut short after it takes again: the
-     * floor is only ever raised, and a state deleted already stays so. Under [withGroupsLock].
+     * now, rejoined, see [GroupKeyAlerts]: every other alert naming the member goes, the vault's
+     * rejoin record holds the rejoin against them no more, the rejoin floor is kept past the refused
+     * Commit's epoch, without them among the members removed, the MLS state deleted and forgotten,
+     * the alert with it, and a GroupInfo asked for. Each step is one a settling cut short after it
+     * takes again: the floor is only ever raised, and a state deleted already stays so. Under
+     * [withGroupsLock].
      */
     private suspend fun rejoin(held: HeldAlert): EmptyResult<KeyAlertError> {
         val groupUuid = held.group.uuid
+        val memberUuid = held.alert.memberUuid
 
-        deleteOtherAlerts(held.alert.memberUuid, groupUuid)
+        deleteOtherAlerts(memberUuid, groupUuid)
 
-        keepRejoinFloor(groupUuid, held.alert.epoch + 1)
+        readmitInVault(groupUuid, held.group.ownerUuid, memberUuid).let {
+            if (it is Result.Error) return Result.Error(KeyAlertError.Vault(it.error))
+        }
+
+        keepRejoinFloor(groupUuid, held.alert.epoch + 1, memberUuid)
 
         try {
             held.client.deleteGroupOf(mlsGroupId = held.mlsGroupId)
