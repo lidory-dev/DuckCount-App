@@ -43,6 +43,9 @@ private const val OTHER_GROUP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 private const val DINNER = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 private const val TAXI = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 
+/** When the user's leaf is next due to be renewed once a Commit of theirs is taken, in milliseconds since the epoch. */
+private const val RENEWAL_DUE = 1_800_000_000_000L
+
 private val OLD_KEY = ByteArray(32) { 1 }
 private val NEW_KEY = ByteArray(32) { 2 }
 private val NEWER_KEY = ByteArray(32) { 3 }
@@ -335,7 +338,7 @@ class GroupDaoTest {
                 confirmation = confirmationOf(GROUP),
             )
 
-            database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY))
+            database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY), leafRenewalDueAt = RENEWAL_DUE)
 
             val group = assertNotNull(database.groupDao.get(uuid = GROUP))
 
@@ -345,7 +348,7 @@ class GroupDaoTest {
         }
     }
 
-    /** The user's own Commit carried their copy of the key it leads to. */
+    /** The user's own Commit carried their copy of the key it leads to, and renewed their leaf. */
     @Test
     fun `a key a Commit of the user's led to backs the group up and drops the change`() = runBlocking<Unit> {
         withInMemoryDatabase { database ->
@@ -364,13 +367,14 @@ class GroupDaoTest {
                 ),
             )
 
-            database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY))
+            database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY), leafRenewalDueAt = RENEWAL_DUE)
 
             val group = assertNotNull(database.groupDao.get(uuid = GROUP))
 
             assertTrue(group.isBackedUp)
             assertContentEquals(NEW_KEY, group.groupKey)
             assertEquals(2L, group.keyGeneration)
+            assertEquals(RENEWAL_DUE, group.leafRenewalDueAt)
             assertEquals(mapOf(1L to OLD_KEY.toList(), 2L to NEW_KEY.toList()), database.groupDao.keysOf())
             assertTrue(database.groupDao.getMembershipChanges().isEmpty())
         }
@@ -395,7 +399,7 @@ class GroupDaoTest {
                 assertTrue(database.groupDao.hasChangeOnServer(groupUuid = GROUP))
                 assertEquals(2, database.groupDao.getMembershipChanges().size)
 
-                database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY))
+                database.groupDao.takeCommittedKey(key = keyOf(generation = 2, NEW_KEY), leafRenewalDueAt = RENEWAL_DUE)
 
                 val kept = database.groupDao.getMembershipChanges().single()
 

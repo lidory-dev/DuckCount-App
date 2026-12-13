@@ -208,7 +208,7 @@ class GroupLeaverTest {
         recordMissingSignatureKeys = {},
         setAwaitingOwner = { _, _ -> },
         keyLinks = { Result.Success(serverLinks.toList()) },
-        now = { error("Nobody departed from a group here.") },
+        now = { 0L },
         fullName = { names[it] },
         fullNameEvenIfHidden = { names[it] },
         // What becomes of the keys to the members' profiles is GroupSyncProfileKeysTest's.
@@ -746,7 +746,10 @@ class GroupLeaverTest {
         }
     }
 
-    /** Has the sync join Alice's group from its Welcome, putting its key's copy up, and forgets what it fetched. */
+    /**
+     * Has the sync join Alice's group from its Welcome, putting its key's copy up, and forgets what it
+     * fetched and the sync it booked for the renewal of Bob's leaf there, see [GroupSync.renewLeaves].
+     */
     private suspend fun joined() {
         aliceCreates()
 
@@ -755,6 +758,7 @@ class GroupLeaverTest {
 
         fetched.clear()
         acknowledged.clear()
+        resends.seconds.clear()
     }
 
     /**

@@ -3,6 +3,8 @@ package database
 import androidx.room.Room
 import androidx.sqlite.driver.NativeSQLiteDriver
 import androidx.sqlite.execSQL
+import database.data.local.entity.GroupEntity
+import database.domain.CurrencyCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -21,8 +23,13 @@ import kotlin.test.assertTrue
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
 private const val CAROL = "33333333-3333-3333-3333-333333333333"
 
+private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
 /** The identity of version 1, as `shared/schemas/database.AppDatabase/1.json` records what v1.0.0 shipped. */
 private const val VERSION_1_IDENTITY_HASH = "e52733787107070a4fbba3ba59f1d956"
+
+/** The identity of version 3, as `shared/schemas/database.AppDatabase/3.json` records it. */
+private const val VERSION_3_IDENTITY_HASH = "d7d7e8cf0eb6f698e62fee2283fed3c0"
 
 /**
  * What a database a released build wrote comes to once a later one opens it, see the versions in
@@ -52,8 +59,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 1 is version 2 without `ContactEntity.unreadProfileUpdates` and
-     * `MemberProfileEntity.profileRevision`, the two tables that changed: so the file is made by
-     * this build, the columns taken off and the version put back.
+     * `MemberProfileEntity.profileRevision`, the two tables that changed, nor what versions 3 and 4
+     * add: so the file is made by this build, the columns taken off and the version put back. The
+     * table version 3 adds is made only if it is not there, and can stay.
      */
     private suspend fun writeVersion1WithAliceAndCarol() {
         open().apply { contactDao.getUserUuids() }.close()
@@ -62,6 +70,7 @@ class DatabaseMigrationTest {
 
         connection.execSQL("ALTER TABLE ContactEntity DROP COLUMN unreadProfileUpdates")
         connection.execSQL("ALTER TABLE MemberProfileEntity DROP COLUMN profileRevision")
+        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_1_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 1")
         connection.execSQL(
@@ -75,6 +84,61 @@ class DatabaseMigrationTest {
             VALUES ('$CAROL', x'0202', 1, 1000, 'Carol', 'carol', 1)""",
         )
         connection.close()
+    }
+
+    /**
+     * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt`: so the file is made by this
+     * build, with a group the user is in, the column taken off and the version put back.
+     */
+    private suspend fun writeVersion3WithAGroup() {
+        open().apply {
+            groupDao.insert(
+                GroupEntity(
+                    uuid = GROUP,
+                    title = "Ski trip",
+                    description = "",
+                    currency = CurrencyCatalog.defaultCurrency,
+                    infoRevision = 1,
+                    ownerUuid = ALICE,
+                    mlsGroupId = byteArrayOf(3, 3),
+                    groupKey = byteArrayOf(4, 4),
+                    keyGeneration = 2,
+                    isBackedUp = true,
+                    isLeft = false,
+                    handedProfileKeyHash = null,
+                ),
+            )
+        }.close()
+
+        val connection = NativeSQLiteDriver().open(path)
+
+        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
+        connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_3_IDENTITY_HASH'")
+        connection.execSQL("PRAGMA user_version = 3")
+        connection.close()
+    }
+
+    /** Its first renewal is drawn by the next sync, see `group.GroupSync.renewLeaves`. */
+    @Test
+    fun `a group written by version 3 comes through to version 4 with no renewal due yet`() = runBlocking<Unit> {
+        writeVersion3WithAGroup()
+
+        val database = open()
+
+        try {
+            val group = assertNotNull(database.groupDao.get(uuid = GROUP))
+
+            assertEquals("Ski trip", group.title)
+            assertEquals(2L, group.keyGeneration)
+            assertContentEquals(byteArrayOf(3, 3), group.mlsGroupId)
+            assertNull(group.leafRenewalDueAt)
+
+            database.groupDao.setLeafRenewalDueAt(uuid = GROUP, leafRenewalDueAt = 42)
+
+            assertEquals(42L, database.groupDao.get(uuid = GROUP)?.leafRenewalDueAt)
+        } finally {
+            database.close()
+        }
     }
 
     @Test

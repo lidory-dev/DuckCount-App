@@ -67,6 +67,13 @@ class PendingMembershipChangeTest {
         previousKey = previousKey,
     )
 
+    private val update = SelfUpdateBody(
+        nonce = "AAECAwQFBgcICQoLDA0ODw==",
+        commitMessage = "Y29tbWl0",
+        previousKey = previousKey,
+        keyCopy = keyCopy,
+    )
+
     @Test
     fun `each change is written with the names the server reads`() {
         assertEquals(
@@ -97,6 +104,10 @@ class PendingMembershipChangeTest {
             keysOf(
                 PendingMembershipChange.Replacement(groupUuid = GROUP, body = replacement, commitEpoch = 4).toEntity(),
             ),
+        )
+        assertEquals(
+            setOf("nonce", "commit_message", "previous_key", "key_copy"),
+            keysOf(PendingMembershipChange.SelfUpdate(groupUuid = GROUP, body = update, commitEpoch = 5).toEntity()),
         )
     }
 
@@ -190,6 +201,18 @@ class PendingMembershipChangeTest {
             .toEntity()
 
         assertNull(assertIs<PendingMembershipChange.Rejoin>(unlinked.toChange()).body.previousKey)
+    }
+
+    @Test
+    fun `an update kept pending is sent again as it was`() {
+        val kept = PendingMembershipChange.SelfUpdate(groupUuid = GROUP, body = update, commitEpoch = 5).toEntity()
+
+        assertEquals(MembershipChangeKind.SELF_UPDATE, kept.kind)
+
+        val change = assertIs<PendingMembershipChange.SelfUpdate>(kept.toChange())
+
+        assertEquals(update, change.body)
+        assertEquals(5, change.commitEpoch)
     }
 
     /** What the server names the change by, with the committer's UUID. */

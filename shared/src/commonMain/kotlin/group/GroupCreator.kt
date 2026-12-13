@@ -29,6 +29,7 @@ import uniffi.lidory_crypto_core.MlsException
 import util.EmptyResult
 import util.NetworkError
 import util.Result
+import util.nowEpochMilliseconds
 import vault.ProfileKeyVault
 import vault.VaultError
 import kotlin.io.encoding.Base64
@@ -76,9 +77,9 @@ import kotlin.io.encoding.Base64
  * [KeyPackageApi.consumeKeyPackage], [save] is [GroupDao.insertCreated], [bookResend] and [send]
  * are [GroupCreationSender.bookResend] and [GroupCreationSender.send], [keyCopySealer] is
  * [GroupKeyCopies.sealer], [ownProfileKey] is [ProfileKeyVault.getOrCreateProfileEncryptionKey],
- * null when it fails, [contactProfileKey] is the key [ContactDao.get] holds and
- * [learnedProfileKey] is [MemberProfileRepository.keyFor], or what a test stands in for any of
- * them.
+ * null when it fails, [contactProfileKey] is the key [ContactDao.get] holds,
+ * [learnedProfileKey] is [MemberProfileRepository.keyFor] and [now] is the time in milliseconds
+ * since the epoch, or what a test stands in for any of them.
  */
 class GroupCreator internal constructor(
     private val userUuid: () -> String?,
@@ -98,6 +99,7 @@ class GroupCreator internal constructor(
     private val ownProfileKey: suspend () -> ByteArray?,
     private val contactProfileKey: suspend (userUuid: String) -> ByteArray?,
     private val learnedProfileKey: suspend (userUuid: String) -> ByteArray?,
+    private val now: () -> Long = ::nowEpochMilliseconds,
 ) {
     constructor(
         contactRepository: ContactRepository,
@@ -361,6 +363,7 @@ class GroupCreator internal constructor(
             // before the server takes its creation, see GroupExpenseWriter, and whatever they write
             // after is news to the user.
             hasTakenInExpenses = true,
+            leafRenewalDueAt = nextLeafRenewalAfter(now = now()),
         )
 
         val members = listOf(GroupMemberEntity(userUuid = selfUuid, groupUuid = groupUuid, isAdmin = true)) +

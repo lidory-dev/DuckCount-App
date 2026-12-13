@@ -128,9 +128,12 @@ internal class ProcessedGroupMessage(
  * Processes [message], one waiting for the user in the group of several members [mlsGroupId], the
  * one the server holds as [groupUuid], under [policy], see [MlsGroup.processIncomingMessage]: a
  * Commit is taken from the group's creator, and from any other member only when it removes exactly
- * the members the server stored it as removing, those who departed, and does nothing else; a
- * Proposal from nobody. Anything else changing the group is refused with
- * [MlsException.UnauthorizedChange], and stores nothing.
+ * the members the server stored it as removing, those who departed, and does nothing else, or,
+ * stored with nobody departed, renews their own leaf and does nothing else, see
+ * [group.GroupSync.renewLeaves]; a Proposal from nobody. Anything else changing the group is
+ * refused with [MlsException.UnauthorizedChange], and stores nothing. A Commit from a member whose
+ * leaf holds another signature key than the one this device pinned for them is refused with
+ * [MlsException.IdentityKeyMismatch] naming them.
  *
  * Messages are processed in the order the server lists them, as a Commit read out of order is
  * refused, and leaves the group behind.
@@ -240,9 +243,10 @@ internal suspend fun MlsClient.removeMembersFrom(mlsGroupId: ByteArray, userUuid
 
 /**
  * Builds a Commit in the group [mlsGroupId] that changes none of its members, see
- * [MlsGroup.update]: the replacement of a Commit nobody could apply, when there is nobody to remove
- * with it, see [group.GroupSync]. It stays pending until [applyPendingCommitIn] or
- * [discardPendingCommitIn].
+ * [MlsGroup.update], renewing the user's own leaf: the update due in every group the user is in,
+ * see [group.GroupSync.renewLeaves], and the replacement of a Commit nobody could apply, when there
+ * is nobody to remove with it, see [group.GroupSync]. It stays pending until [applyPendingCommitIn]
+ * or [discardPendingCommitIn].
  */
 internal suspend fun MlsClient.updateIn(mlsGroupId: ByteArray): ByteArray =
     withGroup(mlsGroupId = mlsGroupId) { group -> group.update() }
@@ -382,8 +386,16 @@ internal suspend fun MlsClient.inspectGroupWelcome(welcome: ByteArray, groupUuid
     }
 
 /**
+ * A group of several members joined from a Welcome, see [joinGroupOf]: its MLS id, [mlsGroupId],
+ * and whether the Welcome was sealed to the user's last-resort key package, [isFromLastResort],
+ * which outlives the join, so that the user's leaf is to be renewed at once, see
+ * [group.GroupSync.renewLeaves].
+ */
+internal class JoinedGroup(val mlsGroupId: ByteArray, val isFromLastResort: Boolean)
+
+/**
  * Joins the group of several members the server lists as [groupUuid], from the Welcome [welcome],
- * and returns its id, pinning nobody.
+ * and returns it, see [JoinedGroup], pinning nobody.
  *
  * What a group the user was added to is joined with, as [joinGroupFrom] joins a channel, once
  * [inspectGroupWelcome] found it worth joining. The join is refused unless the Welcome is to
@@ -406,14 +418,16 @@ internal suspend fun MlsClient.joinGroupOf(
     welcome: ByteArray,
     groupUuid: String,
     expectedMembers: List<String>,
-): ByteArray =
+): JoinedGroup =
     withContext(Dispatchers.IO) {
-        joinGroup(
+        val join = joinGroup(
             welcome = welcome,
             expectedGroupUuid = groupUuid,
             expectedMembers = expectedMembers,
             pinMembers = false,
-        ).mlsGroupId
+        )
+
+        JoinedGroup(mlsGroupId = join.mlsGroupId, isFromLastResort = join.fromLastResort)
     }
 
 /**

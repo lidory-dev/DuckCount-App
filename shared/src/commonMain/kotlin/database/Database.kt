@@ -107,11 +107,12 @@ import org.koin.mp.KoinPlatform.getKoin
     ],
     // What each version adds, the one before it being what a released build may still hold, see
     // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
-    // 3, `RejoinConfirmationEntity`.
-    version = 3,
+    // 3, `RejoinConfirmationEntity`; 4, `GroupEntity.leafRenewalDueAt`.
+    version = 4,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)

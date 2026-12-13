@@ -280,7 +280,7 @@ class GroupSyncTest {
         recordMissingSignatureKeys = {},
         setAwaitingOwner = { _, _ -> },
         keyLinks = { Result.Success(serverLinks.toList()) },
-        now = { error("Nobody departed from a group here.") },
+        now = { 0L },
         fullName = { names[it] },
         fullNameEvenIfHidden = { names[it] },
         hasPendingChange = { it in pending || it in pendingChanges },

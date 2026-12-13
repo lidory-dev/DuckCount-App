@@ -57,7 +57,8 @@ enum class MembershipChangeOutcome {
  * which hands the Commit to the group's members and the Welcome to those it adds. Only the creator
  * changes a group's members: the members' devices take Commits from nobody else, see
  * [GroupEntity.ownerUuid], but for any member's removal of those who departed from the group, see
- * [removeDepartedUnderGroupsLock], and the creator's replacement of a Commit nobody could apply, see
+ * [removeDepartedUnderGroupsLock], any member's update of their own leaf, see
+ * [renewLeafUnderGroupsLock], and the creator's replacement of a Commit nobody could apply, see
  * [replaceUnderGroupsLock], which the group sync makes.
  *
  * In this order:
@@ -294,6 +295,7 @@ class GroupMembershipChanger internal constructor(
             is PendingMembershipChange.DepartedRemoval,
             is PendingMembershipChange.Replacement,
             is PendingMembershipChange.Rejoin,
+            is PendingMembershipChange.SelfUpdate,
             -> error("Only a change the user asked for is made again.")
         }
 
@@ -372,6 +374,68 @@ class GroupMembershipChanger internal constructor(
                 ),
                 commitEpoch = keys.epoch,
             )
+        }
+    }
+
+    /**
+     * Renews the user's own leaf in the group [groupUuid] with an update, a Commit changing nothing
+     * else, see [updateIn], sent through the server's route for it, see [SelfUpdateBody], for a
+     * caller already holding [withGroupsLock], which this does not take: the group sync, once the
+     * update is due, see [GroupSync.renewLeaves]. Any member may, the creator included, and every
+     * member's device takes it from anybody, the server storing it with nobody departed.
+     *
+     * As for [removeDepartedUnderGroupsLock]: the vault is read as is, and the pass stops at a read
+     * that throws; and refused for its epoch, see [GroupMembershipError.Outdated], it is the sync's
+     * to make again once it read the Commit that got there first. Refused for good, or answered
+     * `404` as it first goes out, a server that takes no update yet, see [GroupApi.selfUpdate], it
+     * comes to [GroupMembershipError.Network]; over the server's limit, to
+     * [MembershipChangeOutcome.PENDING], dropped all the same: either way the update is due again
+     * later, see [GroupMembershipSender].
+     */
+    internal suspend fun renewLeafUnderGroupsLock(
+        groupUuid: String,
+    ): Result<MembershipChangeOutcome, GroupMembershipError> {
+        val held = when (val checked = heldOf(groupUuid = groupUuid)) {
+            is Result.Success -> checked.data
+            is Result.Error -> return checked
+        }
+
+        val client = when (val opened = clientAsIs()) {
+            is Result.Success -> opened.data
+            is Result.Error -> return opened
+        }
+
+        settledRosterOf(client = client, mlsGroupId = held.mlsGroupId).onError { return Result.Error(it) }
+
+        val sealer = when (val read = sealerOf(vault = VaultReads.AS_IS)) {
+            is Result.Success -> read.data
+            is Result.Error -> return read
+        }
+
+        return withContext(NonCancellable) {
+            val commit = try {
+                client.updateIn(mlsGroupId = held.mlsGroupId)
+            } catch (exception: MlsException) {
+                return@withContext Result.Error(exception.toMembershipError())
+            }
+
+            val keys = when (val read = linkedKeysOf(client = client, held = held, sealer = sealer)) {
+                is Result.Success -> read.data
+                is Result.Error -> return@withContext read
+            }
+
+            val change = PendingMembershipChange.SelfUpdate(
+                groupUuid = groupUuid,
+                body = SelfUpdateBody(
+                    nonce = newChangeNonce(),
+                    commitMessage = Base64.Default.encode(commit),
+                    previousKey = keys.previousKey,
+                    keyCopy = keys.keyCopy,
+                ),
+                commitEpoch = keys.epoch,
+            )
+
+            saveAndSend(change = change, held = held, client = client)
         }
     }
 

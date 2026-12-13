@@ -6,8 +6,9 @@ import androidx.room.Entity
  * A Commit of the user's to a group that the server has not been heard to take yet, or whose
  * taking this device has yet to act on: exactly what goes out, kept until then, see
  * `group.GroupMembershipSender`. Any member may have one: the creator's additions, removals and
- * replacement of a Commit nobody could apply, any member's removal of those who departed, and any
- * member's rejoin of a group a log-out took the MLS state of, see `group.GroupRejoiner`.
+ * replacement of a Commit nobody could apply, any member's removal of those who departed, any
+ * member's rejoin of a group a log-out took the MLS state of, see `group.GroupRejoiner`, and any
+ * member's update of their own leaf, see `group.GroupSync.renewLeaves`.
  *
  * One per group at most waiting on the server: the library keeps one Commit pending per group.
  * Written before the request first goes out, and sent again by every later sync until the server
@@ -26,7 +27,8 @@ data class PendingMembershipChangeEntity(
     /**
      * The body of the request, serialized: `group.AddGroupMembersBody`,
      * `group.RemoveGroupMembersBody`, `group.RemoveDepartedMembersBody`,
-     * `group.ReplaceGroupCommitBody` or `group.RejoinGroupBody`, as [kind] says.
+     * `group.ReplaceGroupCommitBody`, `group.RejoinGroupBody` or `group.SelfUpdateBody`, as [kind]
+     * says.
      */
     val body: String,
 
@@ -73,4 +75,12 @@ enum class MembershipChangeKind {
      * a Commit from outside a group so, and pending nowhere: what became of it, its nonce tells.
      */
     REJOIN,
+
+    /**
+     * `POST /groups/{group_uuid}/commits/update`, which any member sends: an update of their own
+     * leaf and nothing else, which the server stores with nobody departed, and which every member's
+     * device takes from anybody so, see `group.GroupSync.renewLeaves`. Never made again once refused
+     * for its epoch: the sync decides on its own changes again.
+     */
+    SELF_UPDATE,
 }

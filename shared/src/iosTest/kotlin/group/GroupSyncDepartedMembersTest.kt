@@ -1107,7 +1107,7 @@ class GroupSyncDepartedMembersTest {
             replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
             recordSignatureKeys = {},
             rebuildWakeList = {},
-            takeCommittedKey = { key ->
+            takeCommittedKey = { key, _ ->
                 groups[key.groupUuid] = groups.getValue(key.groupUuid).with(key = key, isBackedUp = true)
                 pending.remove(key.groupUuid)
             },

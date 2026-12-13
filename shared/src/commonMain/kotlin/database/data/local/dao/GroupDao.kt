@@ -322,9 +322,9 @@ interface GroupDao {
      * once the leave lands.
      *
      * The change to its members pending for it goes with it, see [PendingMembershipChangeEntity]: a
-     * removal of those who departed, the one change a member who may leave makes, which the leave
-     * makes moot whether or not the server took it. Left, it would be sent again by every sync, from
-     * a group whose MLS state the leave deletes.
+     * removal of those who departed or an update of the user's own leaf, the changes a member who
+     * may leave makes, which the leave makes moot whether or not the server took them. Left, it
+     * would be sent again by every sync, from a group whose MLS state the leave deletes.
      */
     @Transaction
     suspend fun markLeftAndOweLeave(groupUuid: String) {
@@ -538,19 +538,29 @@ interface GroupDao {
     /**
      * Takes [key] as the key of its group once the server took the Commit of the user's leading to
      * its generation and this device applied it, records the group as backed up, the Commit having
-     * carried the user's copy of it, see `group.AddGroupMembersBody.keyCopy`, and drops the change
-     * that made it, see [PendingMembershipChangeEntity], in one transaction: a change dropped
-     * without its key taken would leave the group sealing under a key of an epoch it left, while one
-     * whose key is taken and that is sent again only hears it was taken already. The key it replaces
-     * stays among the group's generations, see [GroupKeyEntity].
+     * carried the user's copy of it, see `group.AddGroupMembersBody.keyCopy`, sets when the user's
+     * leaf there, which the Commit renewed, is next due, [leafRenewalDueAt], see
+     * [GroupEntity.leafRenewalDueAt], and drops the change that made it, see
+     * [PendingMembershipChangeEntity], in one transaction: a change dropped without its key taken
+     * would leave the group sealing under a key of an epoch it left, while one whose key is taken and
+     * that is sent again only hears it was taken already. The key it replaces stays among the
+     * group's generations, see [GroupKeyEntity].
      */
     @Transaction
-    suspend fun takeCommittedKey(key: GroupKeyEntity) {
+    suspend fun takeCommittedKey(key: GroupKeyEntity, leafRenewalDueAt: Long) {
         upsertKeys(keys = listOf(key))
         updateGroupKey(uuid = key.groupUuid, groupKey = key.groupKey, keyGeneration = key.generation)
         markBackedUp(uuid = key.groupUuid)
+        setLeafRenewalDueAt(uuid = key.groupUuid, leafRenewalDueAt = leafRenewalDueAt)
         deleteMembershipChange(groupUuid = key.groupUuid)
     }
+
+    /**
+     * Records when the user's leaf in the group [uuid] is next due to be renewed,
+     * see [GroupEntity.leafRenewalDueAt].
+     */
+    @Query("UPDATE GroupEntity SET leafRenewalDueAt = :leafRenewalDueAt WHERE uuid = :uuid")
+    suspend fun setLeafRenewalDueAt(uuid: String, leafRenewalDueAt: Long?)
 
     /**
      * Every generation of the keys of the groups the user is still in, whose MLS group this device

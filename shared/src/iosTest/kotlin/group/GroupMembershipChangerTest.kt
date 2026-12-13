@@ -260,7 +260,7 @@ class GroupMembershipChangerTest {
             recorded.forEach { signatureKeys[it.userUuid] = it.signatureKey }
         },
         rebuildWakeList = { wakeListRebuilds += members.getValue(GROUP).toSet() },
-        takeCommittedKey = { key ->
+        takeCommittedKey = { key, _ ->
             groups[key.groupUuid] = groups.getValue(key.groupUuid).withKey(groupKey = key.groupKey, keyGeneration = key.generation)
             pending.remove(key.groupUuid)
         },

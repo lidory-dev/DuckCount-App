@@ -141,6 +141,12 @@ object DuckCountRoutes {
         val COMMIT_REJOIN = "$GROUP_BASE_URL/:group_uuid/commits/rejoin"
 
         /**
+         * `POST` stores a Commit renewing the caller's own leaf in one group and changing nothing
+         * else, any current member.
+         */
+        val COMMIT_UPDATE = "$GROUP_BASE_URL/:group_uuid/commits/update"
+
+        /**
          * `PUT` asks the other current members of one group for a GroupInfo to rejoin it from, any
          * current member.
          */

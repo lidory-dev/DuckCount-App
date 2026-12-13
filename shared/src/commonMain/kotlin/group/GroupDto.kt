@@ -179,6 +179,34 @@ data class RemoveDepartedMembersBody(
 )
 
 /**
+ * Body of `POST /groups/{group_uuid}/commits/update`, which any current member may send, the owner
+ * included: an update of the sender's own leaf, see [GroupSync.renewLeaves], which the server
+ * stores with nobody departed, and which wakes nobody. Named by its [nonce] and held to the group's
+ * epoch as an addition is, see [AddGroupMembersBody].
+ *
+ * The members' devices take it from any member, as the server stores it, see
+ * [GroupMessageDto.departedMemberUuids], holding their leaf to the signature key it had: only a
+ * member's own Commits replace their leaf key.
+ */
+@Serializable
+data class SelfUpdateBody(
+    /** 16 random bytes, Base64 encoded, drawn for this update alone. */
+    val nonce: String,
+
+    /** The MLS Commit, Base64 encoded, renewing the sender's leaf and changing nothing else. */
+    @SerialName("commit_message")
+    val commitMessage: String,
+
+    /** The link back to the key of the epoch the Commit is built in, see [AddGroupMembersBody.previousKey]. */
+    @SerialName("previous_key")
+    val previousKey: EncryptedFieldDto,
+
+    /** The committer's copy of the key the Commit leads to, see [AddGroupMembersBody.keyCopy]. */
+    @SerialName("key_copy")
+    val keyCopy: EncryptedFieldDto,
+)
+
+/**
  * Body of `POST /groups/{group_uuid}/commits/replacement`, which the owner alone may send, and which
  * only the creator's device sends: a Commit for the epoch its device is at, [replacesEpoch], in
  * place of one every member's device refused there for good, and of every one stored after it, see

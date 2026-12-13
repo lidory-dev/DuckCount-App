@@ -285,7 +285,7 @@ class GroupSyncMembershipTest {
         keyLinks = {
             if (BOB in serverMembers) Result.Success(serverLinks.toList()) else Result.Error(NetworkError.NOT_FOUND)
         },
-        now = { error("Nobody departed from a group here.") },
+        now = { 0L },
         fullName = { userUuid -> names[userUuid].takeUnless { userUuid in hidden } },
         fullNameEvenIfHidden = { names[it] },
         // What becomes of the keys to the members' profiles is GroupSyncProfileKeysTest's.

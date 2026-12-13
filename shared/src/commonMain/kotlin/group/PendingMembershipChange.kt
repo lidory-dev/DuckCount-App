@@ -57,6 +57,16 @@ internal sealed interface PendingMembershipChange {
         val body: RejoinGroupBody,
         override val commitEpoch: Long,
     ) : PendingMembershipChange
+
+    /**
+     * Any member's update of their own leaf, by the Commit [body] carries, which changes nothing
+     * else, see [GroupSync.renewLeaves].
+     */
+    class SelfUpdate(
+        override val groupUuid: String,
+        val body: SelfUpdateBody,
+        override val commitEpoch: Long,
+    ) : PendingMembershipChange
 }
 
 /** This change as it is kept, see [toChange]. */
@@ -96,6 +106,13 @@ internal fun PendingMembershipChange.toEntity(): PendingMembershipChangeEntity =
             body = Json.encodeToString(RejoinGroupBody.serializer(), body),
             commitEpoch = commitEpoch,
         )
+
+        is PendingMembershipChange.SelfUpdate -> PendingMembershipChangeEntity(
+            groupUuid = groupUuid,
+            kind = MembershipChangeKind.SELF_UPDATE,
+            body = Json.encodeToString(SelfUpdateBody.serializer(), body),
+            commitEpoch = commitEpoch,
+        )
     }
 
 /** The change [toEntity] kept. */
@@ -128,6 +145,12 @@ internal fun PendingMembershipChangeEntity.toChange(): PendingMembershipChange =
         MembershipChangeKind.REJOIN -> PendingMembershipChange.Rejoin(
             groupUuid = groupUuid,
             body = Json.decodeFromString(RejoinGroupBody.serializer(), body),
+            commitEpoch = commitEpoch,
+        )
+
+        MembershipChangeKind.SELF_UPDATE -> PendingMembershipChange.SelfUpdate(
+            groupUuid = groupUuid,
+            body = Json.decodeFromString(SelfUpdateBody.serializer(), body),
             commitEpoch = commitEpoch,
         )
     }

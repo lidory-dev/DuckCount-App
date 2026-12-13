@@ -127,7 +127,7 @@ class GroupSyncEditsTest {
         recordMissingSignatureKeys = {},
         setAwaitingOwner = { _, _ -> },
         keyLinks = { Result.Success(emptyList()) },
-        now = { error("Nobody departed from a group here.") },
+        now = { 0L },
         fullName = { null },
         fullNameEvenIfHidden = { null },
         hasPendingChange = { false },

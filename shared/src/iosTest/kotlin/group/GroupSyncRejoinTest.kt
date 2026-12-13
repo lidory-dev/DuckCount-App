@@ -1250,7 +1250,7 @@ class GroupSyncRejoinTest {
             replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
             recordSignatureKeys = ::record,
             rebuildWakeList = {},
-            takeCommittedKey = { key ->
+            takeCommittedKey = { key, _ ->
                 keys[key.generation] = key
                 groups[key.groupUuid] = groups.getValue(key.groupUuid).with(key = key, isBackedUp = true)
                 pending.remove(key.groupUuid)

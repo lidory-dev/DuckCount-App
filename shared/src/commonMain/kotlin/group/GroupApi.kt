@@ -248,6 +248,29 @@ class GroupApi(
         }
 
     /**
+     * Stores the Commit [body] carries, renewing the caller's own leaf in the group [groupUuid] and
+     * changing nothing else, see [SelfUpdateBody], which any current member may do, see
+     * [GroupMembershipAnswer]: answered as every other route storing a Commit is, its nonce first,
+     * then its epoch, and only then the server's limit on updates, per group and per caller, so that
+     * a `429` is an update no send of which was stored, for an epoch the group is still in. It wakes
+     * nobody, the members reading it at their next sync. Given as long as a removal, the Commit
+     * carrying a path to every member.
+     *
+     * A `404` is a caller who is no current member of the group, the proxy in front of the server as
+     * it is redeployed, or a server that takes no update yet: one whose members' devices would not
+     * all take it, which answers so until its minimum build is one that does, see
+     * [GroupSync.renewLeaves].
+     */
+    suspend fun selfUpdate(groupUuid: String, body: SelfUpdateBody): GroupMembershipAnswer =
+        changeMembers {
+            client.httpClient.post(urlString = DuckCountRoutes.Group.COMMIT_UPDATE.replace(":group_uuid", groupUuid)) {
+                timeout { requestTimeoutMillis = LARGE_BODY_TIMEOUT_MILLIS }
+                setBody(body)
+                contentType(ContentType.Application.Json)
+            }
+        }
+
+    /**
      * Asks the other current members of the group [groupUuid] for a GroupInfo of the epoch it is in,
      * for the caller to rejoin it from, see [GroupRejoiner]: the server lists the group to each of
      * them with [GroupDto.groupInfoWanted], and wakes them for it, see
@@ -632,8 +655,9 @@ internal fun postAnswerOf(error: NetworkError): GroupPostAnswer =
  * What the server answered a change to the members of a group, `POST` or `DELETE
  * /groups/{group_uuid}/members`, the removal of its departed members, `DELETE
  * /groups/{group_uuid}/departed`, the owner's replacement of a Commit, `POST
- * /groups/{group_uuid}/commits/replacement`, or a member's rejoin after a log-out, `POST
- * /groups/{group_uuid}/commits/rejoin`: every route that stores a Commit.
+ * /groups/{group_uuid}/commits/replacement`, a member's rejoin after a log-out, `POST
+ * /groups/{group_uuid}/commits/rejoin`, or a member's update of their own leaf, `POST
+ * /groups/{group_uuid}/commits/update`: every route that stores a Commit.
  *
  * The server writes nothing unless it takes the whole change, so every refusal is final for that
  * request, and only [Failed] leaves open whether the change was stored.
@@ -671,8 +695,9 @@ sealed interface GroupMembershipAnswer {
 
     /**
      * The `429` of the server's limit on the changes one user makes to groups, every kind
-     * together, which lets one through again in [retryAfterSeconds], the `Retry-After` it carries.
-     * Nothing was written.
+     * together but updates of their own leaf, which have a limit of their own, per group and per
+     * user, see [GroupApi.selfUpdate]. It lets one through again in [retryAfterSeconds], the
+     * `Retry-After` it carries. Nothing was written.
      */
     data class RateLimited(val retryAfterSeconds: Long) : GroupMembershipAnswer
 

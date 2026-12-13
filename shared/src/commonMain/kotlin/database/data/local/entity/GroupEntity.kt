@@ -154,4 +154,21 @@ class GroupEntity(
      * sync found it gone first.
      */
     val isDeleted: Boolean = false,
+
+    /**
+     * When the user's leaf in the group's MLS tree is next due to be renewed by an update of theirs,
+     * in milliseconds since the epoch, see `group.GroupSync.renewLeaves`: only a Commit of the
+     * user's own replaces their leaf key, so a copy of this device's state taken since the last one
+     * reads every epoch until the next. Set `group.LEAF_RENEWAL_PERIOD` on, give or take its jitter,
+     * by every Commit of theirs the server takes, see
+     * [database.data.local.dao.GroupDao.takeCommittedKey], by the group's creation, and by a join
+     * from a one-time key package; to the moment of a join from the user's last-resort key package,
+     * which outlives the join, so that the update goes in the pass that joins. Pushed back by an
+     * update the server refused or could not take yet, see `group.GroupMembershipSender`.
+     *
+     * Null for a group with no MLS state on this device, brought back after a log-out, whose rejoin
+     * sets it as it is taken, and for one this device held before it kept track, which its next
+     * sync gives a moment within the period.
+     */
+    val leafRenewalDueAt: Long? = null,
 )

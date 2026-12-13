@@ -195,7 +195,10 @@ class GroupSyncPass(
  *    state again too, what waits there with no such Welcome acknowledged unread. Every one still
  *    not rejoined then, with nothing to rejoin from, asks for a GroupInfo again, see [askAgain].
  * 8. Every leave owed is sent, see [leaveDeclined]: that of every group this device declined,
- *    those this pass declined included, and of every group the user left, see [GroupLeaver].
+ *    those this pass declined included, and of every group the user left, see [GroupLeaver]. And
+ *    the user's leaf is renewed in every group in step with the server where it is due, see
+ *    [renewLeaves]: a week after their last Commit there, give or take, and at once once they
+ *    joined it from their last-resort key package, in this very pass.
  * 9. Once every group is caught up, the key to the user's own profile is posted into each owed
  *    it: each they joined, or rejoined, or whose creator seated somebody, since they last posted it
  *    there, see [takeProfileKeys], and each once their key rotates, see [GroupProfileKeyDelivery].
@@ -228,11 +231,12 @@ class GroupSyncPass(
  * server's, read before anything is stored, and so is who is in the group, see [join].
  *
  * Once joined, a group changes by its creator's Commits, see [GroupEntity.ownerUuid], which are
- * taken whatever they change, and by any member's removal of those who departed, taken only when it
+ * taken whatever they change, by any member's removal of those who departed, taken only when it
  * removes exactly the members the server checked had departed as it stored it, and nothing else,
- * see [read]: every honest member's device decides alike about every Commit, so that one they all
- * refuse is one the creator's device replaces, see [standing]. The versions of its information are
- * taken from its creator alone, see [takeEdits]. Every key an epoch gives is kept with its
+ * and by any member's update of their own leaf, taken only when the server stored it with nobody
+ * departed, see [read]: every honest member's device decides alike about every Commit, so that one
+ * they all refuse is one the creator's device replaces, see [standing]. The versions of its
+ * information are taken from its creator alone, see [takeEdits]. Every key an epoch gives is kept with its
  * generation, see [GroupKeyEntity], none in place of the one before it: what was sealed under that
  * one stays sealed under it. So is the signature key every member holds in the group's tree, as
  * the Welcome and each Commit read leave it, see [GroupMemberSignatureKeyEntity], kept once they
@@ -295,6 +299,8 @@ class GroupSyncPass(
  * are [MemberProfileRepository.takeOwnerKey], [MemberProfileRepository.fillGap],
  * [MemberProfileRepository.restore], [MemberProfileRepository.readNames] and
  * [MemberProfileRepository.backUp], [handOutProfileKey] is [GroupProfileKeyDelivery.handOut],
+ * [renewLeaf] is [GroupMembershipChanger.renewLeafUnderGroupsLock], [setLeafRenewalDue] is
+ * [GroupDao.setLeafRenewalDueAt], [settleUnreleased] is [GroupMembershipSender.settleUnreleased],
  * [rebuildWakeList] is [WakeList.rebuild] and [now] is the time in milliseconds since the epoch, or
  * what a test stands in for any of them, as [resendScheduler] is for the scheduler bound on this
  * platform.
@@ -373,6 +379,13 @@ class GroupSync internal constructor(
     private val readMemberNames: suspend () -> EmptyResult<GroupSyncError>,
     private val backUpMemberProfiles: suspend () -> EmptyResult<GroupSyncError>,
     private val handOutProfileKey: suspend (behind: Set<String>) -> EmptyResult<GroupSyncError>,
+    private val renewLeaf: suspend (
+        groupUuid: String,
+    ) -> Result<MembershipChangeOutcome, GroupMembershipError> = { Result.Success(MembershipChangeOutcome.MADE) },
+    private val setLeafRenewalDue: suspend (groupUuid: String, dueAt: Long) -> Unit = { _, _ -> },
+    private val settleUnreleased: suspend (keyGenerations: Map<String, Long>) -> EmptyResult<GroupSyncError> = {
+        Result.Success(Unit)
+    },
     private val rebuildWakeList: suspend () -> Unit,
     private val now: () -> Long,
     private val resendScheduler: ResendScheduler,
@@ -458,6 +471,11 @@ class GroupSync internal constructor(
         readMemberNames = memberProfileRepository::readNames,
         backUpMemberProfiles = memberProfileRepository::backUp,
         handOutProfileKey = groupProfileKeyDelivery::handOut,
+        renewLeaf = groupMembershipChanger::renewLeafUnderGroupsLock,
+        setLeafRenewalDue = { groupUuid, dueAt ->
+            groupDao.setLeafRenewalDueAt(uuid = groupUuid, leafRenewalDueAt = dueAt)
+        },
+        settleUnreleased = groupMembershipSender::settleUnreleased,
         rebuildWakeList = wakeList::rebuild,
         now = ::nowEpochMilliseconds,
         resendScheduler = resendScheduler,
@@ -590,6 +608,11 @@ class GroupSync internal constructor(
         (settleUnlisted(listings.keys, ::firstCommitEpochIn) as? Result.Error)?.error
             ?.let { failure = failure ?: it }
 
+        // Before the drain too, for the same reason: an update the server never stored, which it
+        // answered 404 as it went out again, would hold the group back for as long as that lasts.
+        (settleUnreleased(listings.mapValues { it.value.keyGeneration }) as? Result.Error)?.error
+            ?.let { failure = failure ?: it }
+
         drainAll(selfUuid = selfUuid, listings = listings, removed = removed, behind = behind)
             ?.let { failure = failure ?: it }
 
@@ -633,6 +656,12 @@ class GroupSync internal constructor(
 
         // Once the groups are taken in, so that one declined just now is left by this very pass.
         leaveDeclined(listed = listed)?.let { failure = failure ?: it }
+
+        // Once the groups are taken in and caught up, so that one joined from the user's last-resort
+        // key package is renewed by this very pass, and before the user's key is posted, which a
+        // renewal left pending holds back, see drainAll.
+        renewLeaves(listings = listings, selfUuid = selfUuid, removed = removed, behind = behind)
+            ?.let { failure = failure ?: it }
 
         // Once every group is caught up, so that each post goes out in the epoch its members are in.
         handOutProfileKey(behind).onError { failure = failure ?: it }
@@ -741,8 +770,9 @@ class GroupSync internal constructor(
      * server holds it, reads only once this device applied it too, and read before, it would be
      * refused for good, see [refusalOf]. It waits for a sync that settles the change, which the
      * sync tries before anything else, see [sync]. Any member may have one pending, the removal of
-     * those who departed being any member's, see [dropDeparted]. It is noted in [behind] all the
-     * same: the user's key posted into it now would go out in the epoch the change takes it from,
+     * those who departed being any member's, see [dropDeparted], and so is the update of their own
+     * leaf, see [renewLeaves]. It is noted in [behind] all the same: the user's key posted into it
+     * now would go out in the epoch the change takes it from,
      * which those it seats cannot read. A change the user asked for whose Commit the server refused
      * for its epoch as it was sent again waits on nothing there: the group is read, and the change
      * made anew once it is, see [GroupMembershipChanger.remakeOutdatedUnderGroupsLock].
@@ -1201,7 +1231,8 @@ class GroupSync internal constructor(
      * as [groupUuid], comes to, see [GroupMessageReading]. A Commit is taken under the policy every
      * member's device holds the group to, see [processGroupMessageIn]: from the creator,
      * [creatorUuid], whatever it changes, and from anybody else when it removes exactly those the
-     * server stored it as removing for having departed, see [GroupMessageDto.departedMemberUuids].
+     * server stored it as removing for having departed, see [GroupMessageDto.departedMemberUuids],
+     * or renews their own leaf and nothing else, stored with nobody departed, see [renewLeaves].
      * The server's list for that message alone, never what this device makes of who departed, so
      * that every member's device decides alike. The creator's application messages hand over the
      * keys to every member's profile, see [profileKeysOf]. Any member can send one, and the one
@@ -1297,9 +1328,10 @@ class GroupSync internal constructor(
         // Says nothing about the message, which is read again later.
         exception.isRetryable() -> GroupMessageReading.Waiting(failure = GroupSyncError.Storage)
 
-        // A Commit of the creator's seating somebody this device pinned to another identity: taken
-        // in, it would have the user trust whoever the server served for them, and every later
-        // Commit builds on it.
+        // A Commit of the creator's seating somebody this device pinned to another identity, or a
+        // member's own Commit, an update say, from a leaf holding another key than the one pinned
+        // for them: taken in, it would have the user trust whoever the server served for them, and
+        // every later Commit builds on it.
         exception is MlsException.IdentityKeyMismatch ->
             GroupMessageReading.Waiting(failure = GroupSyncError.IdentityChanged)
 
@@ -1864,6 +1896,7 @@ class GroupSync internal constructor(
             isBackedUp = true,
             isLeft = false,
             isAwaitingOwner = false,
+            leafRenewalDueAt = null,
         )
 
         if (!kept) return GroupSyncError.Storage
@@ -2241,7 +2274,10 @@ class GroupSync internal constructor(
      * the group gave, or the chain led back to, is kept as its generation, see [GroupKeyEntity], and
      * the signature key each member held in the Welcome's tree and every Commit after it, see
      * [GroupMemberSignatureKeyEntity]. A group the catch-up leaves behind the server, see
-     * [standing], is kept as waiting for its owner, see [GroupEntity.isAwaitingOwner].
+     * [standing], is kept as waiting for its owner, see [GroupEntity.isAwaitingOwner]. The user's
+     * leaf is due to be renewed at once when the Welcome was sealed to their last-resort key
+     * package, which outlives the join, and a period on otherwise, see
+     * [GroupEntity.leafRenewalDueAt].
      *
      * The keys to the members' profiles are in the payload of the Welcome, see [welcomeHandoverOf],
      * and are taken with those the catch-up read, see [takeProfileKeys], once the group is saved,
@@ -2298,11 +2334,13 @@ class GroupSync internal constructor(
 
         val entry = try {
             withGroupJoinLock<Entry> {
-                val mlsGroupId = client.joinGroupOf(
+                val join = client.joinGroupOf(
                     welcome = welcome.message,
                     groupUuid = group.uuid,
                     expectedMembers = inspection.memberUuids,
                 )
+
+                val mlsGroupId = join.mlsGroupId
 
                 // The Welcome's tree and key, before anything after it changes them. Nothing past the
                 // join may throw: storage failing here leaves the signature keys to the Commits after
@@ -2365,6 +2403,13 @@ class GroupSync internal constructor(
                     // The user never created a group they join: its creator's device replaces it.
                     isAwaitingOwner = !caughtUp.isRemoved && caughtUp.failure == null &&
                         (caughtUp.refused.any { it.epoch == epoch } || group.keyGeneration > epoch),
+                    // Due at once from the last-resort key package, see renewLeaves: the inspection
+                    // says so as well, which the library has a host go by should the join fail.
+                    leafRenewalDueAt = if (join.isFromLastResort || inspection.fromLastResort) {
+                        now()
+                    } else {
+                        nextLeafRenewalAfter(now = now())
+                    },
                 )
 
                 // Not kept, the Welcome is spent all the same, so the group goes, and the next sync
@@ -2540,11 +2585,182 @@ class GroupSync internal constructor(
     }
 
     /**
+     * Renews the user's own leaf in every group this device holds the MLS state of where it is due,
+     * see [GroupEntity.leafRenewalDueAt], with an update of theirs, see
+     * [GroupMembershipChanger.renewLeafUnderGroupsLock], and returns the first failure: a group that
+     * fails is left for the next sync.
+     *
+     * Only a Commit of the user's own replaces their leaf key, those of others sealing path secrets
+     * to keys the user already holds, so a copy of this device's state reads every epoch up to the
+     * user's next Commit the server takes. Every one of them resets the clock, see
+     * [GroupMembershipSender], so an update is due a period after the last, give or take, see
+     * [LEAF_RENEWAL_PERIOD], and at once after a join from the user's last-resort key package, which
+     * outlives the join, see [enter]: by this very pass, which runs this once the groups are taken
+     * in. A group held before this device kept track is given a moment within a period, see
+     * [firstLeafRenewalAfter], so that no sync renews every group at once.
+     *
+     * Only in a group in step with the server, see [isRenewable]: elsewhere the server would take
+     * no Commit of the epoch this device is at, or would take it over a change of the user's still
+     * waiting, or the update would link the user's older keys to a group no member confirmed. A
+     * group due that is not in step waits for a pass that finds it so.
+     *
+     * Refused for its epoch, another member's Commit having taken it first, the group is read, see
+     * [drain], and the update made once more over that Commit if the group is still in step: once
+     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, the group is
+     * noted in [behind], and the groups after it wait for the next pass: the next request would
+     * fare no better, and the sender booked one, see [GroupMembershipSender]. So do they after a
+     * `404` to the first send, a server that takes no update yet, which fails nothing, see
+     * [GroupApi.selfUpdate]. When an update the server refused or could not take is due again, the
+     * sender decides.
+     *
+     * The next sync is booked for the soonest renewal due later, see [ResendScheduler], so that a
+     * device nothing else wakes renews on time all the same. Never one already due: a group out of
+     * step until something else changes would have it book itself at once, for good.
+     */
+    private suspend fun renewLeaves(
+        listings: Map<String, GroupDto>,
+        selfUuid: String,
+        removed: MutableList<GroupRemoval>,
+        behind: MutableSet<String>,
+    ): GroupSyncError? {
+        val now = now()
+        var failure: GroupSyncError? = null
+
+        for (group in storedGroups()) {
+            if (group.isLeft || group.mlsGroupId == null) continue
+
+            val dueAt = group.leafRenewalDueAt
+
+            if (dueAt == null) {
+                setLeafRenewalDue(group.uuid, firstLeafRenewalAfter(now = now))
+
+                continue
+            }
+
+            val listing = listings[group.uuid]
+
+            if (dueAt > now || listing == null) continue
+
+            if (!isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind)) continue
+
+            val renewal = renew(
+                group = group,
+                listing = listing,
+                selfUuid = selfUuid,
+                removed = removed,
+                behind = behind,
+            )
+
+            when (renewal) {
+                LeafRenewal.Done -> Unit
+                LeafRenewal.Held -> break
+                is LeafRenewal.Failed -> failure = failure ?: renewal.failure
+            }
+        }
+
+        storedGroups()
+            .filter { !it.isLeft && it.mlsGroupId != null }
+            .mapNotNull { it.leafRenewalDueAt }
+            .filter { it > now }
+            .minOrNull()
+            ?.let { soonest -> resendScheduler.resendAfter(seconds = (soonest - now + 999) / 1000) }
+
+        return failure
+    }
+
+    /**
+     * Whether the user's leaf in [group], which the server lists as [listing], may be renewed now,
+     * the user being [selfUuid], see [renewLeaves]: the group is not in [behind], which every group a
+     * change of the user's waits on the server in is, every one whose messages could not all be
+     * read, and every one behind the server, see [drainAll] and [standing]; nor waiting for its
+     * owner, see [GroupEntity.isAwaitingOwner]; the server is at the epoch this device is, with
+     * somebody else in the group to take the update; no change of the user's is pending there; and
+     * no rejoin of theirs waits for a member's confirmation, see [RejoinConfirmationEntity].
+     */
+    private suspend fun isRenewable(
+        group: GroupEntity,
+        listing: GroupDto,
+        selfUuid: String,
+        behind: Set<String>,
+    ): Boolean =
+        group.uuid !in behind &&
+            !group.isAwaitingOwner &&
+            listing.keyGeneration == group.keyGeneration &&
+            listing.hasOtherMemberThan(selfUuid) &&
+            !hasPendingChange(group.uuid) &&
+            rejoinConfirmation(group.uuid) == null
+
+    /**
+     * Renews the user's leaf in [group], due and in step with [listing], the user being [selfUuid],
+     * and once more should another member's Commit have taken its epoch first, once this device read
+     * it, see [renewLeaves], noting in [removed] and [behind] what reading it came to, see [drain]:
+     * unless reading it left the group out of step, see [standing], which a later pass renews once
+     * it is in step again.
+     */
+    private suspend fun renew(
+        group: GroupEntity,
+        listing: GroupDto,
+        selfUuid: String,
+        removed: MutableList<GroupRemoval>,
+        behind: MutableSet<String>,
+    ): LeafRenewal {
+        val renewed = renewLeaf(group.uuid)
+
+        val outcome = if ((renewed as? Result.Error)?.error == GroupMembershipError.Outdated) {
+            val drained = withContext(NonCancellable) {
+                drain(
+                    group = group,
+                    mlsGroupId = checkNotNull(group.mlsGroupId),
+                    selfUuid = selfUuid,
+                    listing = listing,
+                    removed = removed,
+                    behind = behind,
+                )
+            }
+
+            if (drained != null) return LeafRenewal.Failed(failure = drained)
+
+            val caughtUp = storedGroups().firstOrNull { it.uuid == group.uuid }
+
+            if (caughtUp == null || caughtUp.isLeft || caughtUp.isAwaitingOwner || group.uuid in behind) {
+                return LeafRenewal.Done
+            }
+
+            renewLeaf(group.uuid)
+        } else {
+            renewed
+        }
+
+        return when (outcome) {
+            is Result.Success -> when (outcome.data) {
+                MembershipChangeOutcome.MADE -> LeafRenewal.Done
+
+                // Pending unless over the limit, which has the sender drop it until it lifts.
+                MembershipChangeOutcome.PENDING -> {
+                    if (hasPendingChange(group.uuid)) behind += group.uuid
+
+                    LeafRenewal.Held
+                }
+            }
+
+            is Result.Error -> when (val error = outcome.error) {
+                GroupMembershipError.Network(NetworkError.NOT_FOUND) -> LeafRenewal.Held
+
+                GroupMembershipError.NotHeld, GroupMembershipError.ChangePending -> LeafRenewal.Done
+
+                else -> LeafRenewal.Failed(failure = GroupSyncError.Membership(error))
+            }
+        }
+    }
+
+    /**
      * Saves [group] with the [version] of its information it lists, [creatorUuid] as its creator,
      * its members, [memberUuids], the creator their admin, in place of whatever this device held
      * of it, [keys] among the generations of its key, the newest as its key, the signature key each
-     * of [signatureKeys] signs with, by user UUID, and whether it waits for its owner,
-     * [isAwaitingOwner], see [GroupEntity.isAwaitingOwner], and says whether it was saved.
+     * of [signatureKeys] signs with, by user UUID, whether it waits for its owner,
+     * [isAwaitingOwner], see [GroupEntity.isAwaitingOwner], and when the user's leaf there is due to
+     * be renewed, [leafRenewalDueAt], see [GroupEntity.leafRenewalDueAt], and says whether it was
+     * saved.
      */
     private suspend fun keep(
         group: GroupDto,
@@ -2557,6 +2773,7 @@ class GroupSync internal constructor(
         isBackedUp: Boolean,
         isLeft: Boolean,
         isAwaitingOwner: Boolean,
+        leafRenewalDueAt: Long?,
     ): Boolean {
         val groupKey = keys.maxBy { it.generation }
 
@@ -2575,6 +2792,7 @@ class GroupSync internal constructor(
             // Owed, as every group the user joins is, see [takeProfileKeys].
             handedProfileKeyHash = null,
             isAwaitingOwner = isAwaitingOwner,
+            leafRenewalDueAt = leafRenewalDueAt,
         )
 
         return try {
@@ -2721,6 +2939,19 @@ private class RefusedCommit(val messageUuid: String, val senderUuid: String, val
  * refused by the server; and what kept the replacement from being made, if anything.
  */
 private class Standing(val isBehind: Boolean, val isReplacementSettled: Boolean, val failure: GroupSyncError?)
+
+/** What renewing the user's leaf in a group came to, see [GroupSync.renew]. */
+private sealed interface LeafRenewal {
+
+    /** Made, or not to be made in this pass, the group out of step or held otherwise. */
+    data object Done : LeafRenewal
+
+    /** Not taken, nor refused for good: the groups after it wait for the next pass. */
+    data object Held : LeafRenewal
+
+    /** Not made, for [failure]. */
+    class Failed(val failure: GroupSyncError) : LeafRenewal
+}
 
 /** What removing those who departed from a group came to, see [GroupSync.removeDue]. */
 private sealed interface DepartedRemoval {

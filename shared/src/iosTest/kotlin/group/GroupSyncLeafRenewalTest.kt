@@ -1,0 +1,984 @@
+package group
+
+import contact.ProfileKeyUpdate
+import database.data.local.entity.GroupEntity
+import database.data.local.entity.GroupKeyEntity
+import database.data.local.entity.GroupMemberEntity
+import database.data.local.entity.MembershipChangeKind
+import database.data.local.entity.PendingMembershipChangeEntity
+import database.data.local.entity.RejoinConfirmationEntity
+import database.domain.CurrencyCatalog
+import kotlinx.coroutines.runBlocking
+import message.ResendsBooked
+import mls.InMemoryMlsStore
+import mls.applyPendingCommitIn
+import mls.commitEpochOf
+import mls.encryptApplicationMessage
+import mls.inviteeKeyPackage
+import mls.rosterOf
+import mls.updateIn
+import uniffi.lib_duckcount.MlsClient
+import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
+import util.NetworkError
+import util.Result
+import kotlin.io.encoding.Base64
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
+
+private const val ALICE = "11111111-1111-1111-1111-111111111111"
+private const val BOB = "22222222-2222-2222-2222-222222222222"
+private const val CAROL = "33333333-3333-3333-3333-333333333333"
+private const val DAVE = "44444444-4444-4444-4444-444444444444"
+private const val ERIN = "55555555-5555-5555-5555-555555555555"
+private const val MALLORY = "77777777-7777-7777-7777-777777777777"
+
+private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+/** When Carol left the group, for a test that has her depart, as the server lists it. */
+private const val CAROL_LEFT_AT = "2027-01-15T08:00:00.000Z"
+
+/** What the group is created with. */
+private val FIELDS = GroupFields(
+    title = "Ski trip",
+    description = "Chalet and lift passes",
+    currency = CurrencyCatalog.defaultCurrency,
+)
+
+/**
+ * What the group syncs of the members of Alice's group make of the renewal of their own leaf, see
+ * [GroupSync.renewLeaves]: an update due a week after a member's last Commit the server took, give
+ * or take, and at once once they joined from their last-resort key package, sent through the
+ * server's route for it, see [GroupApi.selfUpdate], and taken by every other member's device; and
+ * what the sender makes of what the server answers it, see [GroupMembershipSender].
+ *
+ * Alice created the group with Bob and Carol, who hold it from the start, Dave, whose Welcome was
+ * sealed to a one-time key package of his, and Erin, whose Welcome was sealed to her last-resort
+ * key package, whose devices join it through the sync where a test has them do so. Every
+ * change is built and sent by [GroupMembershipChanger] and [GroupMembershipSender] themselves, with
+ * every MLS client made through the library, the database stood in for on each device, and the
+ * server by [Server], which holds to one Commit per epoch as the API does.
+ */
+class GroupSyncLeafRenewalTest {
+
+    private val alice = MlsClient(userUuid = ALICE, secret = ByteArray(32) { 1 }, store = InMemoryMlsStore())
+    private val bob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 2 }, store = InMemoryMlsStore())
+    private val carol = MlsClient(userUuid = CAROL, secret = ByteArray(32) { 3 }, store = InMemoryMlsStore())
+    private val dave = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 4 }, store = InMemoryMlsStore())
+    private val erin = MlsClient(userUuid = ERIN, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
+    private val mallory = MlsClient(userUuid = MALLORY, secret = ByteArray(32) { 7 }, store = InMemoryMlsStore())
+
+    private val creation = alice.createGroup(
+        groupUuid = GROUP,
+        invitees = listOf(
+            bob.inviteeKeyPackage(),
+            carol.inviteeKeyPackage(),
+            dave.inviteeKeyPackage(),
+            erin.inviteeKeyPackage(isLastResort = true),
+        ),
+        welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
+    )
+
+    /** The key of the epoch the creation leaves the group at, which its information is sealed under. */
+    private val firstKey = alice.contentKeyIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
+
+    private val bobGroupId = joined(bob)
+    private val carolGroupId = joined(carol)
+
+    private val server = Server()
+
+    /** The time on every device, in milliseconds since the epoch, unless a test moves it. */
+    private var now = 1_800_000_000_000L
+
+    private val aliceDevice = Device(client = alice, userUuid = ALICE, mlsGroupId = creation.mlsGroupId)
+    private val bobDevice = Device(client = bob, userUuid = BOB, mlsGroupId = bobGroupId, leafRenewalDueAt = now)
+    private val carolDevice = Device(client = carol, userUuid = CAROL, mlsGroupId = carolGroupId)
+
+    /** Bob's leaf due: his device sends the update, and Alice's and Carol's take it from him. */
+    @Test
+    fun `a member's update due is sent and taken by every other member`() = runBlocking<Unit> {
+        val pass = bobDevice.sync()
+
+        assertNull(pass.failure)
+
+        val update = server.updates.single()
+
+        assertEquals(FIRST_KEY_GENERATION, commitEpochOf(Base64.Default.decode(update.commitMessage)))
+        assertEquals(2L, server.generation)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+        assertTrue(bobDevice.group().isBackedUp)
+        assertTrue(bobDevice.pending.isEmpty())
+        assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+        assertRenewedAt(bobDevice.group(), renewedAt = now)
+
+        assertNull(aliceDevice.sync().failure)
+        assertNull(carolDevice.sync().failure)
+
+        for (device in listOf(aliceDevice, carolDevice)) {
+            assertEquals(2L, device.group().keyGeneration)
+            assertContentEquals(bobDevice.group().groupKey, device.group().groupKey)
+            assertFalse(device.group().isAwaitingOwner)
+            assertEquals(rowsOf(ALICE, BOB, CAROL, DAVE, ERIN), device.memberRows())
+            assertTrue(server.messageUuidOf(Base64.Default.decode(update.commitMessage)) in device.acknowledged)
+        }
+
+        assertEquals(setOf(ALICE, BOB, CAROL, DAVE, ERIN), alice.rosterOf(mlsGroupId = creation.mlsGroupId).memberUuids.toSet())
+        assertEquals(1, server.updates.size)
+    }
+
+    /** The creator renews hers through the same route, which every member's device takes alike. */
+    @Test
+    fun `the creator's update due is taken by every member`() = runBlocking<Unit> {
+        aliceDevice.dueAt(now)
+
+        assertNull(aliceDevice.sync().failure)
+        assertNull(carolDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+        assertTrue(server.replacements.isEmpty())
+        assertEquals(2L, carolDevice.group().keyGeneration)
+        assertContentEquals(aliceDevice.group().groupKey, carolDevice.group().groupKey)
+    }
+
+    /** Nothing is sent before it is due, and the sync that would renew it is booked, rounded up to the second. */
+    @Test
+    fun `an update not due yet is not sent and its renewal is booked`() = runBlocking<Unit> {
+        bobDevice.dueAt(now + 2.days.inWholeMilliseconds + 500)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+        assertEquals(listOf(2.days.inWholeSeconds + 1), bobDevice.resends.seconds)
+
+        now += 2.days.inWholeMilliseconds + 500
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+    }
+
+    /**
+     * Joined from Erin's last-resort key package, which outlives the join: the very pass that joins
+     * the group renews her leaf there, and every other member's device takes it.
+     */
+    @Test
+    fun `a join from the last-resort key package sends an update in the same pass`() = runBlocking<Unit> {
+        val erinDevice = Device(client = erin, userUuid = ERIN, mlsGroupId = null)
+
+        bobDevice.dueAt(now + 1.days.inWholeMilliseconds)
+        erin.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+        erinDevice.receive(groupMessageOf(uuid = "welcome", senderUuid = ALICE, message = creation.welcome))
+
+        val pass = erinDevice.sync()
+
+        assertNull(pass.failure)
+        assertEquals(GROUP, pass.joined.single().groupUuid)
+        assertEquals(1, server.updates.size)
+        assertEquals(2L, erinDevice.group().keyGeneration)
+        assertTrue(erinDevice.pending.isEmpty())
+        assertRenewedAt(erinDevice.group(), renewedAt = now)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertContentEquals(erinDevice.group().groupKey, bobDevice.group().groupKey)
+    }
+
+    /** From a one-time key package, which the join spends: due a period on, as after a Commit of his. */
+    @Test
+    fun `a join from a one-time key package renews nothing until a period on`() = runBlocking<Unit> {
+        val daveDevice = Device(client = dave, userUuid = DAVE, mlsGroupId = null)
+
+        dave.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+        daveDevice.receive(groupMessageOf(uuid = "welcome", senderUuid = ALICE, message = creation.welcome))
+
+        val pass = daveDevice.sync()
+
+        assertNull(pass.failure)
+        assertEquals(GROUP, pass.joined.single().groupUuid)
+        assertTrue(server.updates.isEmpty())
+        assertRenewedAt(daveDevice.group(), renewedAt = now)
+    }
+
+    /**
+     * Alice's leaf due, and Carol departed: the removal Alice's device makes is a Commit of hers,
+     * which renews her leaf, so no update goes, and the clock starts over from it.
+     */
+    @Test
+    fun `a Commit of the user's own taken resets the clock and sends no update`() = runBlocking<Unit> {
+        aliceDevice.dueAt(now)
+        server.departs(CAROL)
+
+        assertNull(aliceDevice.sync().failure)
+
+        assertEquals(listOf(CAROL), server.departedRemovals.single().removedMemberUuids)
+        assertTrue(server.updates.isEmpty())
+        assertRenewedAt(aliceDevice.group(), renewedAt = now)
+    }
+
+    /** Any Commit of theirs, a removal by hand too, whenever it was due. */
+    @Test
+    fun `a removal the user asked for resets the clock of a renewal not due yet`() = runBlocking<Unit> {
+        aliceDevice.dueAt(now + 1.days.inWholeMilliseconds)
+
+        assertEquals(Result.Success(MembershipChangeOutcome.MADE), aliceDevice.remove(CAROL))
+
+        assertRenewedAt(aliceDevice.group(), renewedAt = now)
+    }
+
+    /**
+     * Carol's update took the epoch Bob's was built in: refused for it, Bob's is discarded, his
+     * device reads Carol's, and makes his anew over it, which the server takes.
+     */
+    @Test
+    fun `an update beaten to its epoch is made again once the group is read`() = runBlocking<Unit> {
+        server.onUpdate = {
+            server.onUpdate = {}
+            carolUpdates()
+        }
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+        assertEquals(3L, server.generation)
+        assertEquals(3L, bobDevice.group().keyGeneration)
+        assertTrue(bobDevice.pending.isEmpty())
+        assertRenewedAt(bobDevice.group(), renewedAt = now)
+
+        assertNull(aliceDevice.sync().failure)
+
+        assertContentEquals(bobDevice.group().groupKey, aliceDevice.group().groupKey)
+    }
+
+    /** Beaten once more as it is made anew: once at most in a pass, the next one makes it. */
+    @Test
+    fun `an update beaten to its epoch twice is left due for the next pass`() = runBlocking<Unit> {
+        server.onUpdate = {
+            server.onUpdate = {
+                server.onUpdate = {}
+                carolUpdates()
+            }
+            carolUpdates()
+        }
+
+        assertEquals(GroupSyncError.Membership(GroupMembershipError.Outdated), bobDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+        assertTrue(bobDevice.pending.isEmpty())
+        assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+        assertEquals(now, bobDevice.group().leafRenewalDueAt)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(3, server.updates.size)
+        assertEquals(4L, bobDevice.group().keyGeneration)
+        assertEquals(server.generation, bobDevice.group().keyGeneration)
+    }
+
+    /**
+     * A server that takes no update yet answers `404`: the update goes, nothing waits on it, the
+     * pass fails nothing, and the next is due a day on, which the sync is booked for, besides the
+     * resend booked before any change first goes out.
+     */
+    @Test
+    fun `an update answered 404 is discarded and tried again a day on`() = runBlocking<Unit> {
+        server.isUpdateReleased = false
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+        assertTrue(bobDevice.pending.isEmpty())
+        assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+        assertEquals(FIRST_KEY_GENERATION, bobDevice.group().keyGeneration)
+        assertEquals(now + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+        assertEquals(listOf(60L, LEAF_RENEWAL_BACKOFF.inWholeSeconds), bobDevice.resends.seconds)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+
+        server.isUpdateReleased = true
+        now += LEAF_RENEWAL_BACKOFF.inWholeMilliseconds
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+    }
+
+    /**
+     * Not heard to be taken, then answered `404` as it is sent again: the listing shows the group
+     * still in the epoch it was built in, so no send of it was stored, and it goes, the group read
+     * in the same pass, what Carol posted meanwhile among it, and the update due a day on.
+     */
+    @Test
+    fun `an update answered 404 as it is sent again is discarded once the listing shows it unstored`() =
+        runBlocking<Unit> {
+            server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+            assertEquals(listOf(60L, 60L), bobDevice.resends.seconds)
+
+            server.isUpdateReleased = false
+            bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
+
+            val pass = bobDevice.sync()
+
+            assertNull(pass.failure)
+            assertTrue(bobDevice.pending.isEmpty())
+            assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+            assertEquals(2, server.updates.size)
+            assertEquals(FIRST_KEY_GENERATION, bobDevice.group().keyGeneration)
+            assertEquals(listOf("post"), bobDevice.acknowledged)
+            assertEquals(now + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+            assertEquals(listOf(60L, 60L, LEAF_RENEWAL_BACKOFF.inWholeSeconds), bobDevice.resends.seconds)
+        }
+
+    /**
+     * Its answer lost, the update was stored all the same, and the server answers `404` as it is
+     * sent again: the listing shows the group past the epoch it was built in, which says nothing of
+     * whose Commit took it, so the update waits, booking nothing, until the server answers it.
+     */
+    @Test
+    fun `an update answered 404 as it is sent again is kept while the listing is past its epoch`() =
+        runBlocking<Unit> {
+            server.losesAnswer = true
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(2L, server.generation)
+
+            server.isUpdateReleased = false
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+            assertEquals(listOf(60L, 60L), bobDevice.resends.seconds)
+
+            server.isUpdateReleased = true
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(bobDevice.pending.isEmpty())
+            assertEquals(2L, bobDevice.group().keyGeneration)
+            assertEquals(1, server.updates.map { it.nonce }.toSet().size)
+            assertRenewedAt(bobDevice.group(), renewedAt = now)
+        }
+
+    /**
+     * Over the server's limit: nothing was stored, so the update goes rather than hold the group
+     * back, and is due once the limit lets one through, which the sync is booked for.
+     */
+    @Test
+    fun `an update over the limit waits for the limit to lift`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 30)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+        assertEquals(now + 30.seconds.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+        assertTrue(30L in bobDevice.resends.seconds)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+
+        now += 30.seconds.inWholeMilliseconds
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(2, server.updates.size)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+    }
+
+    /** Dropped, the update holds nothing back: what Alice commits meanwhile is read at once. */
+    @Test
+    fun `an update over the limit leaves the group read`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 3_600)
+
+        bobDevice.sync()
+        aliceUpdates()
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(2L, bobDevice.group().keyGeneration)
+        assertEquals(1, server.updates.count { server.isFrom(it, BOB) })
+    }
+
+    /**
+     * Not heard to be taken: the group waits for it, read once the server is heard, and so does
+     * nothing else of the user's. Sent again by the next sync, which applies it then.
+     */
+    @Test
+    fun `an update not heard to be taken is sent again and applied`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+        assertTrue(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertEquals(2L, bobDevice.group().keyGeneration)
+        assertEquals(1, server.updates.map { it.nonce }.toSet().size)
+        assertRenewedAt(bobDevice.group(), renewedAt = now)
+    }
+
+    /**
+     * Carol's application message, in the epoch before Bob's update: read before the update is
+     * made, and acknowledged, the update holding back none of it.
+     */
+    @Test
+    fun `what the members posted is read before the update`() = runBlocking<Unit> {
+        val carolKey = generateSymmetricEncryptionKey()
+
+        bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost(profileKey = carolKey)))
+
+        assertNull(bobDevice.sync().failure)
+
+        assertContentEquals(carolKey, bobDevice.ownerKeys[CAROL])
+        assertEquals(listOf("post"), bobDevice.acknowledged)
+        assertEquals(1, server.updates.size)
+    }
+
+    /**
+     * Alice's removal of Carol not heard to be taken, and her leaf due: no update is built over a
+     * change waiting on the server, nor once it is taken, which renewed her leaf.
+     */
+    @Test
+    fun `no update is built over a change of the user's waiting on the server`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertEquals(Result.Success(MembershipChangeOutcome.PENDING), aliceDevice.remove(CAROL))
+
+        aliceDevice.dueAt(now)
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertEquals(GroupSyncError.Network(NetworkError.REQUEST_TIMEOUT), aliceDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+        assertEquals(MembershipChangeKind.REMOVAL, aliceDevice.pending[GROUP]?.kind)
+
+        assertNull(aliceDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+        assertTrue(aliceDevice.pending.isEmpty())
+        assertRenewedAt(aliceDevice.group(), renewedAt = now)
+    }
+
+    /**
+     * Bob's device behind the server, Carol's Commit adding Mallory every device refuses: the server takes
+     * no Commit of the epoch it is at, so nothing is sent until the owner's replacement takes it back
+     * in step.
+     */
+    @Test
+    fun `a group waiting for its owner is not renewed until in step`() = runBlocking<Unit> {
+        server.stores(commit = carolsForgedAddition(), senderUuid = CAROL, departedMemberUuids = emptyList())
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.group().isAwaitingOwner)
+        assertTrue(server.updates.isEmpty())
+        assertTrue(bobDevice.resends.seconds.isEmpty())
+
+        assertNull(aliceDevice.sync().failure)
+        assertNull(bobDevice.sync().failure)
+
+        assertFalse(bobDevice.group().isAwaitingOwner)
+        assertEquals(1, server.updates.count { server.isFrom(it, BOB) })
+    }
+
+    /** Rejoined after a log-out and confirmed by no member yet: the update would link its keys back. */
+    @Test
+    fun `a rejoined group no member confirmed yet is not renewed`() = runBlocking<Unit> {
+        bobDevice.confirmations += GROUP
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+
+        bobDevice.confirmations -= GROUP
+
+        assertNull(bobDevice.sync().failure)
+
+        assertEquals(1, server.updates.size)
+    }
+
+    /**
+     * Held before this device kept track of renewals: given a first one within a period, so that the
+     * first sync of the build renews no group at once.
+     */
+    @Test
+    fun `a group held before renewals were tracked is given one within a period`() = runBlocking<Unit> {
+        bobDevice.dueAt(null)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(server.updates.isEmpty())
+
+        val dueAt = assertNotNull(bobDevice.group().leafRenewalDueAt)
+
+        assertTrue(dueAt in now..now + LEAF_RENEWAL_PERIOD.inWholeMilliseconds)
+    }
+
+    /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
+    private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
+        val dueAt = assertNotNull(group.leafRenewalDueAt)
+        val period = LEAF_RENEWAL_PERIOD.inWholeMilliseconds
+        val jitter = LEAF_RENEWAL_JITTER.inWholeMilliseconds
+
+        assertTrue(dueAt in renewedAt + period - jitter..renewedAt + period + jitter, "Due at $dueAt.")
+    }
+
+    /** Has Carol's device renew her leaf, built at the epoch it is at, and the server take it ahead of anybody's. */
+    private suspend fun carolUpdates() {
+        val commit = carol.updateIn(mlsGroupId = carolGroupId)
+
+        carol.applyPendingCommitIn(mlsGroupId = carolGroupId, groupUuid = GROUP)
+        server.stores(commit = commit, senderUuid = CAROL, departedMemberUuids = emptyList())
+    }
+
+    /** Has Alice's device renew her leaf, and the server take it, as Alice's own sync would. */
+    private suspend fun aliceUpdates() {
+        val commit = alice.updateIn(mlsGroupId = creation.mlsGroupId)
+
+        alice.applyPendingCommitIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
+        server.stores(commit = commit, senderUuid = ALICE, departedMemberUuids = emptyList())
+    }
+
+    /** Has [client] join Alice's group from its Welcome, and returns their copy of it. */
+    private fun joined(client: MlsClient): ByteArray = client.joinGroup(
+        welcome = creation.welcome,
+        expectedGroupUuid = GROUP,
+        expectedMembers = listOf(ALICE, BOB, CAROL, DAVE, ERIN) - client.userUuid(),
+        pinMembers = false,
+    ).mlsGroupId
+
+    /** Carol's application message handing over [profileKey], the key to her profile, in the epoch her device is at. */
+    private suspend fun carolPost(profileKey: ByteArray = generateSymmetricEncryptionKey()): ByteArray =
+        carol.encryptApplicationMessage(
+            mlsGroupId = carolGroupId,
+            payload = ProfileKeyUpdate(profileEncryptionKey = profileKey).serialize(),
+        )
+
+    /** The Commit adding Mallory built on Carol's copy, which no member's device takes but from the creator. */
+    private fun carolsForgedAddition(): ByteArray =
+        carol.loadGroup(mlsGroupId = carolGroupId).use { group ->
+            group.addMembers(invitees = listOf(mallory.inviteeKeyPackage()), welcomePayload = null).commit
+        }
+
+    /**
+     * The server as the API holds a group: its current members, those departed, its epoch, and the
+     * messages it stores for each member, every Commit for the epoch it is at alone, see
+     * [GroupMembershipAnswer.KeyGenerationNotCurrent].
+     */
+    private inner class Server {
+        val members = mutableListOf(ALICE, BOB, CAROL, DAVE, ERIN)
+        val departed = mutableListOf<DepartedMemberDto>()
+        var generation = FIRST_KEY_GENERATION
+
+        /** What the server answers a Commit next, one after the other, before taking it. */
+        val answers = mutableListOf<GroupMembershipAnswer>()
+
+        /** Whether the server takes updates at all, answering `404` to every one otherwise. */
+        var isUpdateReleased = true
+
+        /** What runs as an update comes in, before it is held to the epoch. */
+        var onUpdate: suspend () -> Unit = {}
+
+        /** Whether the answer to the next update the server takes is lost on the way back. */
+        var losesAnswer = false
+
+        val updates = mutableListOf<SelfUpdateBody>()
+        val departedRemovals = mutableListOf<RemoveDepartedMembersBody>()
+        val removals = mutableListOf<RemoveGroupMembersBody>()
+        val replacements = mutableListOf<ReplaceGroupCommitBody>()
+
+        private val updaters = mutableMapOf<String, String>()
+        private val nonces = mutableSetOf<String>()
+        private val messages = mutableListOf<Pair<String, ByteArray>>()
+        private val devices = mutableListOf<Device>()
+        private var messageCount = 0
+
+        fun register(device: Device) {
+            devices += device
+        }
+
+        /** Has [userUuid] leave the group. */
+        fun departs(userUuid: String) {
+            members -= userUuid
+            departed += DepartedMemberDto(userUuid = userUuid, leftAt = CAROL_LEFT_AT)
+        }
+
+        /** Whether [update] came from [userUuid]. */
+        fun isFrom(update: SelfUpdateBody, userUuid: String) = updaters[update.nonce] == userUuid
+
+        /** The UUID of the message the server stored [commit] in. */
+        fun messageUuidOf(commit: ByteArray): String = messages.first { it.second contentEquals commit }.first
+
+        /**
+         * Stores [commit] from [senderUuid] for every current member but them, as removing
+         * [departedMemberUuids] for having departed, and takes the group one epoch further.
+         */
+        fun stores(commit: ByteArray, senderUuid: String, departedMemberUuids: List<String>) {
+            val uuid = "m${++messageCount}"
+
+            messages += uuid to commit
+            generation += 1
+
+            devices.filter { it.userUuid != senderUuid && it.userUuid in members }.forEach { device ->
+                device.receive(
+                    groupMessageOf(
+                        uuid = uuid,
+                        senderUuid = senderUuid,
+                        message = commit,
+                        departedMemberUuids = departedMemberUuids,
+                    ),
+                )
+            }
+        }
+
+        /**
+         * An update from [senderUuid], stored with nobody departed: a `404` ahead of everything to one
+         * no longer a member, or from a server that takes none, as the API does.
+         */
+        suspend fun selfUpdate(senderUuid: String, body: SelfUpdateBody): GroupMembershipAnswer {
+            updates += body
+            updaters[body.nonce] = senderUuid
+            onUpdate()
+
+            if (!isUpdateReleased || senderUuid !in members) return GroupMembershipAnswer.Failed(error = NetworkError.NOT_FOUND)
+
+            val answer = taken(nonce = body.nonce, commitMessage = body.commitMessage) {
+                stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = senderUuid, departedMemberUuids = emptyList())
+
+                GroupMembershipAnswer.Made
+            }
+
+            if (answer == GroupMembershipAnswer.Made && losesAnswer) {
+                losesAnswer = false
+
+                return GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+            }
+
+            return answer
+        }
+
+        /** A departed removal from [senderUuid], of members the server lists as departed. */
+        suspend fun removeDeparted(senderUuid: String, body: RemoveDepartedMembersBody): GroupMembershipAnswer {
+            departedRemovals += body
+
+            return taken(nonce = body.nonce, commitMessage = body.commitMessage) {
+                stores(
+                    commit = Base64.Default.decode(body.commitMessage),
+                    senderUuid = senderUuid,
+                    departedMemberUuids = body.removedMemberUuids,
+                )
+                departed.removeAll { it.userUuid in body.removedMemberUuids }
+
+                GroupMembershipAnswer.Made
+            }
+        }
+
+        /** Alice's removal of members by hand, for every current member, those it removes included. */
+        suspend fun remove(body: RemoveGroupMembersBody): GroupMembershipAnswer {
+            removals += body
+
+            return taken(nonce = body.nonce, commitMessage = body.commitMessage) {
+                stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = ALICE, departedMemberUuids = emptyList())
+                members -= body.removedMemberUuids.toSet()
+
+                GroupMembershipAnswer.Made
+            }
+        }
+
+        /**
+         * The owner's replacement: every Commit from the epoch it names on is undone, and its own
+         * stored in their place, for the epoch after it.
+         */
+        suspend fun replace(body: ReplaceGroupCommitBody): GroupMembershipAnswer {
+            replacements += body
+            generation = body.replacesEpoch
+            members -= body.removedMemberUuids.toSet()
+
+            return taken(nonce = body.nonce, commitMessage = body.commitMessage) {
+                stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = ALICE, departedMemberUuids = emptyList())
+
+                GroupMembershipAnswer.Made
+            }
+        }
+
+        /**
+         * What the server answers a Commit, [commitMessage], named by [nonce]: a resend's `409` ahead of
+         * everything, the JSON `409` naming its epoch when it is not built in the group's, else what
+         * [take] makes of it, unless a test has it answer otherwise first.
+         */
+        private suspend fun taken(
+            nonce: String,
+            commitMessage: String,
+            take: suspend () -> GroupMembershipAnswer,
+        ): GroupMembershipAnswer {
+            if (nonce in nonces) return GroupMembershipAnswer.AlreadyMade
+
+            answers.removeFirstOrNull()?.let { return it }
+
+            if (commitEpochOf(Base64.Default.decode(commitMessage)) != generation) {
+                return GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = generation)
+            }
+
+            return take().also { answer -> if (answer == GroupMembershipAnswer.Made) nonces += nonce }
+        }
+
+        /** The group as the server lists it to its current members. */
+        fun listing(userUuid: String): List<GroupDto> {
+            if (userUuid !in members) return emptyList()
+
+            return listOf(
+                listedGroupOf(
+                    uuid = GROUP,
+                    ownerUuid = ALICE,
+                    version = FIELDS.sealedAs(creator = alice, groupKey = firstKey, groupUuid = GROUP),
+                    memberUuids = members.toList(),
+                    keyGeneration = generation,
+                    departed = departed.toList(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * One member's device, holding the group as joined, its MLS state in [mlsGroupId], at the epoch
+     * the creation left it at, its leaf due to be renewed at [leafRenewalDueAt], or none yet when
+     * null, with the group sync, changer and sender every device runs.
+     */
+    private inner class Device(
+        val client: MlsClient,
+        val userUuid: String,
+        mlsGroupId: ByteArray?,
+        leafRenewalDueAt: Long? = now + 3.days.inWholeMilliseconds,
+    ) {
+        val groups = mlsGroupId?.let { mutableMapOf(GROUP to heldGroup(mlsGroupId = it, leafRenewalDueAt = leafRenewalDueAt)) }
+            ?: mutableMapOf()
+        val members = mlsGroupId?.let { mutableMapOf(GROUP to rowsOf(ALICE, BOB, CAROL, DAVE, ERIN).toList()) }
+            ?: mutableMapOf()
+
+        /** The changes waiting on the server, and those to be made again, see [PendingMembershipChangeEntity.isOutdated]. */
+        val pending = mutableMapOf<String, PendingMembershipChangeEntity>()
+        val outdated = mutableMapOf<String, PendingMembershipChangeEntity>()
+
+        /** The groups rejoined after a log-out that no member confirmed yet, see `RejoinConfirmationEntity`. */
+        val confirmations = mutableSetOf<String>()
+        val ownerKeys = mutableMapOf<String, ByteArray>()
+        val resends = ResendsBooked()
+        val keyCopies = ServerKeyCopies()
+
+        /** What waits for the device, and what it acknowledged, in order. */
+        private val waiting = mutableListOf<GroupMessageDto>()
+        val acknowledged = mutableListOf<String>()
+
+        init {
+            server.register(this)
+        }
+
+        private val sender = GroupMembershipSender(
+            addMembers = { _, _ -> error("Nobody adds anybody here.") },
+            removeMembers = { _, body -> server.remove(body = body) },
+            removeDeparted = { _, body -> server.removeDeparted(senderUuid = userUuid, body = body) },
+            replaceCommit = { _, body -> server.replace(body = body) },
+            rejoin = { _, _ -> error("Nobody rejoins anything here.") },
+            selfUpdate = { _, body -> server.selfUpdate(senderUuid = userUuid, body = body) },
+            group = { groups[it] },
+            listPending = { pending.values + outdated.values },
+            dropPending = { pending.remove(it) },
+            markOutdated = { groupUuid ->
+                outdated[groupUuid] = checkNotNull(pending.remove(groupUuid)).copy(isOutdated = true)
+            },
+            dropOutdated = { outdated.remove(it) },
+            forgetRejoin = { error("Nobody rejoins anything here.") },
+            replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
+            recordSignatureKeys = {},
+            rebuildWakeList = {},
+            takeCommittedKey = { key, dueAt ->
+                groups[key.groupUuid] = groups.getValue(key.groupUuid).with(key = key, isBackedUp = true, leafRenewalDueAt = dueAt)
+                pending.remove(key.groupUuid)
+            },
+            deferLeafRenewal = ::deferTo,
+            client = { Result.Success(client) },
+            receiveAccountDeletions = {},
+            resendScheduler = resends,
+            now = { now },
+        )
+
+        private val changer = GroupMembershipChanger(
+            userUuid = { userUuid },
+            restoreContacts = { Result.Success(Unit) },
+            contacts = { listOf(ALICE, BOB, CAROL, DAVE, ERIN) - userUuid },
+            blocked = { emptyList() },
+            client = { Result.Success(client) },
+            keyCopySealer = keyCopies::readSealer,
+            consumeKeyPackage = { error("Nobody adds anybody here.") },
+            group = { groups[it] },
+            hasPendingChange = { it in pending || it in outdated },
+            savePending = { change -> pending[change.groupUuid] = change },
+            outdatedChanges = { outdated.values.toList() },
+            dropOutdated = { outdated.remove(it) },
+            bookResend = sender::bookResend,
+            send = sender::send,
+            ownProfileKey = { null },
+            contactProfileKey = { null },
+            learnedProfileKey = { null },
+            oweProfileKey = {},
+            syncGroups = { error("No change asked for here is refused for its epoch.") },
+        )
+
+        private val groupSync = GroupSync(
+            userUuid = { userUuid },
+            resendPending = { Result.Success(Unit) },
+            resendMembershipChanges = sender::resendPending,
+            openKeyCopies = { Result.Success(emptyMap()) },
+            putUpKeyCopies = { Result.Success(Unit) },
+            restoreContacts = { Result.Success(Unit) },
+            listGroups = { Result.Success(server.listing(userUuid = userUuid)) },
+            storedGroups = { groups.values.toList() },
+            declinedGroups = { emptyList() },
+            listMessages = { Result.Success(ListGroupMessagesResponse(messages = waiting.toList())) },
+            acknowledge = { _, messageUuids ->
+                acknowledged += messageUuids
+                waiting.removeAll { it.uuid in messageUuids }
+                Result.Success(Unit)
+            },
+            leave = { error("Nobody declines anything here.") },
+            keyLinks = { Result.Success(emptyList()) },
+            isUnblockedContact = { true },
+            client = { Result.Success(client) },
+            save = { group, groupMembers, _, _ ->
+                groups[group.uuid] = group
+                members[group.uuid] = groupMembers
+            },
+            memberUuidsOf = { groupUuid -> members[groupUuid].orEmpty().map { it.userUuid } },
+            replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
+            recordSignatureKeys = {},
+            takeKeys = { groupUuid, keys ->
+                groups[groupUuid] = groups.getValue(groupUuid).with(key = keys.maxBy { it.generation }, isBackedUp = false)
+            },
+            updateInformation = { _, _ -> error("Nobody edits anything here.") },
+            markLeft = { groupUuid -> groups[groupUuid] = groups.getValue(groupUuid).with(isLeft = true) },
+            recordDeclined = { error("Nobody declines anything here.") },
+            forgetDeclined = { error("Nobody declines anything here.") },
+            setAwaitingOwner = { groupUuid, isAwaitingOwner ->
+                groups[groupUuid] = groups.getValue(groupUuid).with(isAwaitingOwner = isAwaitingOwner)
+            },
+            removeDeparted = changer::removeDepartedUnderGroupsLock,
+            replaceRefused = changer::replaceUnderGroupsLock,
+            remakeOutdated = changer::remakeOutdatedUnderGroupsLock,
+            settleUnlisted = sender::settleUnlisted,
+            keyOf = { _, _, _ -> error("Nobody edits anything here.") },
+            checkKeyLinks = { Result.Success(Unit) },
+            requestRejoin = { Result.Success(Unit) },
+            rejoinRestored = { _, _ -> GroupRejoinPass(pending = emptySet(), unanswered = emptySet(), failure = null) },
+            publishGroupInfos = { _, _ -> Result.Success(Unit) },
+            recordMissingSignatureKeys = {},
+            fullName = { null },
+            fullNameEvenIfHidden = { null },
+            hasPendingChange = { it in pending },
+            hasPendingCreation = { false },
+            markDeleted = { error("Nobody deletes a group here.") },
+            isBlocked = { false },
+            setHandedProfileKey = { _, _ -> },
+            rejoinConfirmation = { groupUuid ->
+                if (groupUuid in confirmations) RejoinConfirmationEntity(groupUuid = groupUuid, confirmerUuids = ALICE) else null
+            },
+            takeOwnerKey = { owner, profileEncryptionKey, _, _ -> ownerKeys[owner] = profileEncryptionKey },
+            fillGap = { _, _ -> },
+            restoreMemberProfiles = { Result.Success(Unit) },
+            readMemberNames = { Result.Success(Unit) },
+            backUpMemberProfiles = { Result.Success(Unit) },
+            handOutProfileKey = { Result.Success(Unit) },
+            renewLeaf = changer::renewLeafUnderGroupsLock,
+            setLeafRenewalDue = ::deferTo,
+            settleUnreleased = sender::settleUnreleased,
+            rebuildWakeList = {},
+            now = { now },
+            resendScheduler = resends,
+        )
+
+        suspend fun sync() = groupSync.sync(contactsTakenIn = true)
+
+        /** Has the user remove [userUuid] from the group by hand, as its settings do. */
+        suspend fun remove(userUuid: String) = changer.remove(groupUuid = GROUP, userUuids = setOf(userUuid))
+
+        fun receive(message: GroupMessageDto) {
+            waiting += message
+        }
+
+        /** Has the user's leaf in the group due to be renewed at [leafRenewalDueAt], or none recorded when null. */
+        fun dueAt(leafRenewalDueAt: Long?) {
+            groups[GROUP] = group().with(leafRenewalDueAt = leafRenewalDueAt)
+        }
+
+        /** Records the user's leaf in the group [groupUuid] as due at [leafRenewalDueAt], as `GroupDao.setLeafRenewalDueAt` does. */
+        private fun deferTo(groupUuid: String, leafRenewalDueAt: Long) {
+            groups[groupUuid] = groups.getValue(groupUuid).with(leafRenewalDueAt = leafRenewalDueAt)
+        }
+
+        fun group() = groups.getValue(GROUP)
+
+        fun memberRows() = members.getValue(GROUP).toSet()
+
+        /** The group as this device holds it once joined, at the epoch the creation left it at. */
+        private fun heldGroup(mlsGroupId: ByteArray, leafRenewalDueAt: Long?) = GroupEntity(
+            uuid = GROUP,
+            title = FIELDS.title,
+            description = FIELDS.description,
+            currency = FIELDS.currency,
+            infoRevision = FIRST_GROUP_REVISION,
+            ownerUuid = ALICE,
+            mlsGroupId = mlsGroupId,
+            groupKey = firstKey,
+            keyGeneration = FIRST_KEY_GENERATION,
+            isBackedUp = true,
+            isLeft = false,
+            handedProfileKeyHash = null,
+            leafRenewalDueAt = leafRenewalDueAt,
+        )
+    }
+}
+
+private fun rowsOf(vararg userUuids: String) =
+    userUuids.mapTo(HashSet()) { GroupMemberEntity(userUuid = it, groupUuid = GROUP, isAdmin = it == ALICE) }
+
+private fun GroupEntity.with(
+    key: GroupKeyEntity? = null,
+    isBackedUp: Boolean = this.isBackedUp,
+    isAwaitingOwner: Boolean = this.isAwaitingOwner,
+    isLeft: Boolean = this.isLeft,
+    leafRenewalDueAt: Long? = this.leafRenewalDueAt,
+) = GroupEntity(
+    uuid = uuid,
+    title = title,
+    description = description,
+    currency = currency,
+    infoRevision = infoRevision,
+    ownerUuid = ownerUuid,
+    mlsGroupId = mlsGroupId,
+    groupKey = key?.groupKey ?: groupKey,
+    keyGeneration = key?.generation ?: keyGeneration,
+    isBackedUp = isBackedUp,
+    isLeft = isLeft,
+    handedProfileKeyHash = handedProfileKeyHash,
+    hasTakenInExpenses = hasTakenInExpenses,
+    isAwaitingOwner = isAwaitingOwner,
+    isDeleted = isDeleted,
+    leafRenewalDueAt = leafRenewalDueAt,
+)

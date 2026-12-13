@@ -20,7 +20,9 @@ package message
  * would send it again before the next sync either. So does a group's leave the server did not
  * answer, see `group.GroupSync`, and a member's departure from a group too recent for a member who
  * is not its creator to remove them yet, for the moment it no longer is, see
- * `group.DEPARTED_GRACE`: the sync this runs is the one that removes them.
+ * `group.DEPARTED_GRACE`: the sync this runs is the one that removes them. And so does the next
+ * renewal of the user's leaf in their groups, see `group.GroupSync.renewLeaves`, for a device
+ * nothing else wakes in the meantime.
  *
  * Bound on Android, which runs the sync a push starts, see `PushWork.enqueueResend` in
  * `:composeApp`; on iOS, where a push wakes the app only when iOS lets it, to a timer running the
