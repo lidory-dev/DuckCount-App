@@ -486,8 +486,8 @@ class GroupSync internal constructor(
 
     /**
      * Until when the catch-up of a group waits, by group UUID, see [catchUp]: an update of it that
-     * the server's limit, the server or the library pushed back. In this process alone, under
-     * [withGroupsLock]: one started anew tries once more, and is held back again.
+     * the server's limit, the server or the library pushed back, or that was answered `404`. In this
+     * process alone, under [withGroupsLock]: one started anew tries once more, and is held back again.
      */
     private val catchUpHeldUntil = mutableMapOf<String, Long>()
 
@@ -2628,15 +2628,17 @@ class GroupSync internal constructor(
      * better, and the sender booked one, see [GroupMembershipSender]; and one not heard to be taken
      * is noted in [behind]. Answered `404` as it first went out, a server that takes no update yet,
      * which fails nothing, see [GroupApi.selfUpdate], or a user removed from the group since it was
-     * listed, no group is renewed until a day on, every renewal due sooner pushed back to then, see
-     * [deferRenewals], so that one sync a day asks, whatever the number of groups. When an update the
-     * server refused or could not take is due again, the sender decides. One the library refuses to
-     * build, which it does again for as long as the group stays as it is, is reported and due again
-     * a day on, see [LEAF_RENEWAL_BACKOFF].
+     * listed, every renewal due within a day is pushed back to then, see [deferRenewals], so that
+     * one sync a day asks, whatever the number of groups; but a catch-up's update answered so holds
+     * back that catch-up alone, see [catchUp]. When an update the server refused or could not take
+     * is due again, the sender decides. One the library refuses to build, which it does again for as
+     * long as the group stays as it is, is reported and due again a day on, see
+     * [LEAF_RENEWAL_BACKOFF].
      *
-     * The next sync is booked for the soonest renewal due later, see [ResendScheduler], so that a
-     * device nothing else wakes renews on time all the same. Never one already due: a group out of
-     * step until something else changes would have it book itself at once, for good.
+     * The next sync is booked for the soonest renewal due later, or catch-up held back until later,
+     * see [ResendScheduler], so that a device nothing else wakes renews on time all the same. Never
+     * one already due: a group out of step until something else changes would have it book itself
+     * at once, for good.
      */
     private suspend fun renewLeaves(
         listings: Map<String, GroupDto>,
@@ -2657,7 +2659,14 @@ class GroupSync internal constructor(
                 listing != null && isCatchingUp(group = group, listing = listing, selfUuid = selfUuid, now = now) -> {
                     if (!isRenewable(group = group, listing = listing, selfUuid = selfUuid, behind = behind)) continue
 
-                    catchUp(group = group, listing = listing, selfUuid = selfUuid, removed = removed, behind = behind)
+                    catchUp(
+                        group = group,
+                        listing = listing,
+                        selfUuid = selfUuid,
+                        removed = removed,
+                        behind = behind,
+                        now = now,
+                    )
                 }
 
                 dueAt == null -> {
@@ -2690,9 +2699,9 @@ class GroupSync internal constructor(
             }
         }
 
-        storedGroups()
-            .filter { !it.isLeft && it.mlsGroupId != null }
-            .mapNotNull { it.leafRenewalDueAt }
+        val held = storedGroups().filter { !it.isLeft && it.mlsGroupId != null }
+
+        (held.mapNotNull { it.leafRenewalDueAt } + held.mapNotNull { catchUpHeldUntil[it.uuid] })
             .filter { it > now }
             .minOrNull()
             ?.let { soonest -> resendScheduler.resendAfter(seconds = (soonest - now + 999) / 1000) }
@@ -2731,6 +2740,9 @@ class GroupSync internal constructor(
      *
      * One pushed back, over the server's limit, or refused by it or by the library, see
      * [LeafRenewal.isDeferred], holds the catch-up of the group back as long, see [catchUpHeldUntil].
+     * One answered `404` as it first went out holds it back [CATCH_UP_NOT_FOUND_HOLD] from [now], when
+     * the renewals set out, pushing back no renewal, and the groups after it wait for the next pass,
+     * see [LeafRenewal.Held].
      */
     private suspend fun catchUp(
         group: GroupEntity,
@@ -2738,6 +2750,7 @@ class GroupSync internal constructor(
         selfUuid: String,
         removed: MutableList<GroupRemoval>,
         behind: MutableSet<String>,
+        now: Long,
     ): LeafRenewal {
         val catchUpEpoch = checkNotNull(listing.catchUpEpoch)
 
@@ -2755,14 +2768,17 @@ class GroupSync internal constructor(
             held = storedGroups().firstOrNull { it.uuid == group.uuid } ?: break
         }
 
-        if (renewal.isDeferred) {
-            storedGroups().firstOrNull { it.uuid == group.uuid }?.leafRenewalDueAt
+        when {
+            renewal == LeafRenewal.Unreleased ->
+                catchUpHeldUntil[group.uuid] = now + CATCH_UP_NOT_FOUND_HOLD.inWholeMilliseconds
+
+            renewal.isDeferred -> storedGroups().firstOrNull { it.uuid == group.uuid }?.leafRenewalDueAt
                 ?.let { catchUpHeldUntil[group.uuid] = it }
         }
 
         if (made > 0) resendScheduler.resendAfter(seconds = 0)
 
-        return renewal
+        return if (renewal == LeafRenewal.Unreleased) LeafRenewal.Held(isDeferred = false) else renewal
     }
 
     /**
@@ -3083,8 +3099,9 @@ private sealed interface LeafRenewal {
     data object Skipped : LeafRenewal
 
     /**
-     * Not heard to be taken, or over the server's limit, [isDeferred], which drops it until the
-     * limit lifts: the groups after it wait for the next pass.
+     * Not heard to be taken, over the server's limit, [isDeferred], which drops it until the limit
+     * lifts, or a catch-up's update answered `404`, see [GroupSync.catchUp]: the groups after it wait
+     * for the next pass.
      */
     class Held(override val isDeferred: Boolean) : LeafRenewal
 

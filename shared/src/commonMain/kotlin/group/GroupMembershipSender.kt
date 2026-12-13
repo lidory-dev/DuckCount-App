@@ -85,8 +85,9 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  * see [GroupSync.drainAll]. So it goes once the server says it was not stored, and the update is
  * due again: at once when another member's Commit took its epoch, for the sync to make it anew over
  * that Commit; once the server's limit lets one through again for a `429`, which the server answers
- * only once it checked the nonce and the epoch; and a day on for a refusal, or a `404` to its first
- * send, which is a server that takes no update yet, see [LEAF_RENEWAL_BACKOFF].
+ * only once it checked the nonce and the epoch; and a day on for a refusal, see
+ * [LEAF_RENEWAL_BACKOFF]. After a `404` to its first send, the group sync decides, see
+ * [GroupSync.renewLeaves].
  *
  * A `429` or a `404` to a resend says nothing of an earlier send whose answer was lost, which may
  * still be under way on the server, and stored after it. So the time of the latest such send is
@@ -204,7 +205,8 @@ class GroupMembershipSender internal constructor(
      * Sends [change] to the group [group], whose MLS state [client] holds, its Commit pending, or
      * applied already for a rejoin, and acts on the answer, see [GroupMembershipSender], which it
      * returns. An update answered `404` as it first goes out is refused: nothing sent before it
-     * could have been stored, and nothing this request carried was, see [GroupApi.selfUpdate].
+     * could have been stored, and nothing this request carried was, see [GroupApi.selfUpdate]. When
+     * it is due again, the group sync decides, see [GroupSync.renewLeaves].
      */
     internal suspend fun send(
         change: PendingMembershipChange,
@@ -277,8 +279,12 @@ class GroupMembershipSender internal constructor(
 
             is GroupMembershipAnswer.KeyGenerationNotCurrent -> refused(change = change, group = group, client = client)
 
-            is GroupMembershipAnswer.Refused ->
-                refused(change = change, group = group, client = client, renewalDeferral = LEAF_RENEWAL_BACKOFF)
+            is GroupMembershipAnswer.Refused -> refused(
+                change = change,
+                group = group,
+                client = client,
+                renewalDeferral = LEAF_RENEWAL_BACKOFF.takeUnless { answer.error == NetworkError.NOT_FOUND },
+            )
 
             is GroupMembershipAnswer.RateLimited -> when {
                 change !is PendingMembershipChange.SelfUpdate ->

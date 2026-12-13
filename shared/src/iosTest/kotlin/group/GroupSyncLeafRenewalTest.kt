@@ -884,6 +884,42 @@ class GroupSyncLeafRenewalTest {
             assertNull(server.catchUpEpoch)
         }
 
+    /**
+     * The first update of a catch-up answered `404`, as by the proxy while the server is redeployed:
+     * the catch-up waits a minute, booked, not a day, and the renewal due in two hours stays due
+     * then. A minute on, it climbs back.
+     */
+    @Test
+    fun `a 404 to a catch-up update holds that catch-up a minute and pushes back no renewal`() =
+        runBlocking<Unit> {
+            val dueAt = now + 2.hours.inWholeMilliseconds
+
+            server.catchUpEpoch = FIRST_KEY_GENERATION + 3
+            server.isUpdateReleased = false
+            aliceDevice.dueAt(dueAt)
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(1, server.updates.size)
+            assertTrue(aliceDevice.pending.isEmpty())
+            assertEquals(dueAt, aliceDevice.group().leafRenewalDueAt)
+            assertEquals(listOf(60L, CATCH_UP_NOT_FOUND_HOLD.inWholeSeconds), aliceDevice.resends.seconds)
+
+            server.isUpdateReleased = true
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(1, server.updates.size)
+
+            now += CATCH_UP_NOT_FOUND_HOLD.inWholeMilliseconds
+
+            assertNull(aliceDevice.sync().failure)
+
+            assertEquals(4, server.updates.size)
+            assertEquals(FIRST_KEY_GENERATION + 3, aliceDevice.group().keyGeneration)
+            assertNull(server.catchUpEpoch)
+        }
+
     /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
     private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
         val dueAt = assertNotNull(group.leafRenewalDueAt)
