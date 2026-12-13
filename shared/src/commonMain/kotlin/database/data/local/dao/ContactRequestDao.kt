@@ -32,7 +32,7 @@ interface ContactRequestDao {
     /** The requests waiting for an answer, oldest first. See [getCountAsFlow]. */
     @Query(
         """SELECT uuid, senderUserUuid, mlsGroupId, profileEncryptionKey, senderFullName, isAcceptanceSent,
-        handedProfileKeyHash
+        handedProfileKeyHash, isFromLastResort
         FROM ContactRequestEntity
         WHERE mlsGroupId IS NOT NULL AND profileEncryptionKey IS NOT NULL
         AND senderUserUuid NOT IN (SELECT userUuid FROM BlockedUserEntity WHERE isUnblocked = 0)
@@ -43,7 +43,7 @@ interface ContactRequestDao {
     /** The same list, read once, for a caller that is not observing it. */
     @Query(
         """SELECT uuid, senderUserUuid, mlsGroupId, profileEncryptionKey, senderFullName, isAcceptanceSent,
-        handedProfileKeyHash
+        handedProfileKeyHash, isFromLastResort
         FROM ContactRequestEntity
         WHERE mlsGroupId IS NOT NULL AND profileEncryptionKey IS NOT NULL
         ORDER BY createdAt, uuid""",
@@ -52,7 +52,7 @@ interface ContactRequestDao {
 
     @Query(
         """SELECT uuid, senderUserUuid, mlsGroupId, profileEncryptionKey, senderFullName, isAcceptanceSent,
-        handedProfileKeyHash
+        handedProfileKeyHash, isFromLastResort
         FROM ContactRequestEntity
         WHERE uuid = :uuid AND mlsGroupId IS NOT NULL AND profileEncryptionKey IS NOT NULL""",
     )
@@ -61,7 +61,7 @@ interface ContactRequestDao {
     /** The opened requests whose sender's profile has not been read yet. */
     @Query(
         """SELECT uuid, senderUserUuid, mlsGroupId, profileEncryptionKey, senderFullName, isAcceptanceSent,
-        handedProfileKeyHash
+        handedProfileKeyHash, isFromLastResort
         FROM ContactRequestEntity
         WHERE mlsGroupId IS NOT NULL AND profileEncryptionKey IS NOT NULL AND senderFullName IS NULL""",
     )
@@ -85,10 +85,10 @@ interface ContactRequestDao {
 
     @Query(
         """UPDATE ContactRequestEntity
-        SET mlsGroupId = :mlsGroupId, profileEncryptionKey = :profileEncryptionKey
+        SET mlsGroupId = :mlsGroupId, profileEncryptionKey = :profileEncryptionKey, isFromLastResort = :isFromLastResort
         WHERE uuid = :uuid""",
     )
-    suspend fun markOpened(uuid: String, mlsGroupId: ByteArray, profileEncryptionKey: ByteArray)
+    suspend fun markOpened(uuid: String, mlsGroupId: ByteArray, profileEncryptionKey: ByteArray, isFromLastResort: Boolean)
 
     @Query("UPDATE ContactRequestEntity SET senderFullName = :senderFullName WHERE uuid = :uuid")
     suspend fun setSenderFullName(uuid: String, senderFullName: String)
@@ -107,7 +107,7 @@ interface ContactRequestDao {
     /** The request [senderUserUuid] sent with [mlsGroupId], when the user's acceptance of it went out. */
     @Query(
         """SELECT uuid, senderUserUuid, mlsGroupId, profileEncryptionKey, senderFullName, isAcceptanceSent,
-        handedProfileKeyHash
+        handedProfileKeyHash, isFromLastResort
         FROM ContactRequestEntity
         WHERE senderUserUuid = :senderUserUuid AND mlsGroupId = :mlsGroupId
         AND profileEncryptionKey IS NOT NULL AND isAcceptanceSent = 1""",

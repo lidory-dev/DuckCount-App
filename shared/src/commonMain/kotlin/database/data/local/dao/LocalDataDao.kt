@@ -33,6 +33,7 @@ interface LocalDataDao {
         deleteOutgoingContactRequests()
         deleteContacts()
         deleteDirectChannels()
+        deletePendingChannelUpdates()
         deleteIdentityConflicts()
         deleteBlockedUsers()
         deleteOneTimeExpenseKeys()
@@ -98,6 +99,9 @@ interface LocalDataDao {
 
     @Query("DELETE FROM DirectChannelEntity")
     suspend fun deleteDirectChannels()
+
+    @Query("DELETE FROM PendingChannelUpdateEntity")
+    suspend fun deletePendingChannelUpdates()
 
     @Query("DELETE FROM IdentityConflictEntity")
     suspend fun deleteIdentityConflicts()

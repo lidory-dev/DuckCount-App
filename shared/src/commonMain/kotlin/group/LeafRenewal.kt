@@ -6,25 +6,26 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * How long the user's leaf in a group goes unrenewed, see [GroupSync.renewLeaves]: an update of
- * theirs is due this long after their last Commit the server took there, give or take
- * [LEAF_RENEWAL_JITTER]. Only a member's own Commits replace their leaf key, so a copy of this
- * device's state reads every epoch until one of theirs is taken.
+ * How long the user's leaf in a group or a channel goes unrenewed, see [GroupSync.renewLeaves] and
+ * [channel.ChannelLeafRenewal]: an update of theirs is due this long after their last Commit the
+ * server took there, give or take [LEAF_RENEWAL_JITTER]. Only a member's own Commits replace their
+ * leaf key, so a copy of this device's state reads every epoch until one of theirs is taken.
  */
 internal val LEAF_RENEWAL_PERIOD: Duration = 7.days
 
 /**
- * How far each renewal is drawn from [LEAF_RENEWAL_PERIOD], either way, per group and per device:
- * the groups a log-in rejoined at once, and members of one group who joined it together, renew
- * apart, rather than all at once against the server's limit, or for the same epoch.
+ * How far each renewal is drawn from [LEAF_RENEWAL_PERIOD], either way, per group or channel and per
+ * device: the groups a log-in rejoined at once, and members of one group, or the two of a channel,
+ * who joined it together, renew apart, rather than all at once against the server's limit, or for
+ * the same epoch.
  */
 internal val LEAF_RENEWAL_JITTER: Duration = 1.days
 
 /**
  * How long a renewal waits once the server or the library refused it, and every renewal once the
  * server answered one `404` as it first went out, a server that takes no update yet, see
- * [GroupApi.selfUpdate]: one sync a day asks then, whatever the number of groups. A catch-up waits
- * less, see [CATCH_UP_NOT_FOUND_HOLD].
+ * [GroupApi.selfUpdate], or a peer it knows nothing of in a channel: one sync a day asks then,
+ * whatever the number of groups. A catch-up waits less, see [CATCH_UP_NOT_FOUND_HOLD].
  */
 internal val LEAF_RENEWAL_BACKOFF: Duration = 1.days
 
@@ -45,8 +46,8 @@ internal const val MAX_CATCH_UP_UPDATES = 10
 internal val CATCH_UP_NOT_FOUND_HOLD: Duration = 1.minutes
 
 /**
- * When the user's leaf in a group is next due once a Commit of theirs the server took there
- * renewed it at [now], in milliseconds since the epoch: [LEAF_RENEWAL_PERIOD] on, give or take
+ * When the user's leaf in a group or a channel is next due once a Commit of theirs the server took
+ * there renewed it at [now], in milliseconds since the epoch: [LEAF_RENEWAL_PERIOD] on, give or take
  * [LEAF_RENEWAL_JITTER], drawn from [random].
  */
 internal fun nextLeafRenewalAfter(now: Long, random: Random = Random.Default): Long {
@@ -56,9 +57,9 @@ internal fun nextLeafRenewalAfter(now: Long, random: Random = Random.Default): L
 }
 
 /**
- * When the user's leaf in a group this device held before it kept track of renewals is first due,
- * seen at [now]: at a moment drawn from [random] within [LEAF_RENEWAL_PERIOD], so that the first
- * sync of a build that renews leaves does not renew every group at once.
+ * When the user's leaf in a group or a channel this device held before it kept track of renewals is
+ * first due, seen at [now]: at a moment drawn from [random] within [LEAF_RENEWAL_PERIOD], so that the
+ * first sync of a build that renews leaves does not renew every group at once.
  */
 internal fun firstLeafRenewalAfter(now: Long, random: Random = Random.Default): Long =
     now + random.nextLong(until = LEAF_RENEWAL_PERIOD.inWholeMilliseconds)

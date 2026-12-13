@@ -52,6 +52,7 @@ class DirectMessageSenderTest {
             posted += body
             answer
         },
+        postCommit = { error("Not used here") },
         listWaiting = { waiting },
         receiveAccountDeletion = { userUuid -> forgotten += userUuid },
     )
@@ -126,6 +127,7 @@ class DirectMessageSenderTest {
                 noteWelcomeAttached = { },
                 encrypt = { _, payload -> Result.Success(payload) },
                 post = { answer },
+                postCommit = { error("Not used here") },
                 listWaiting = {
                     readWholeListing { cursor -> Result.Success(pageOf(items = listed, cursor = cursor, perPage = 2)) }
                         .map { ListDirectMessagesResponse(messages = it) }

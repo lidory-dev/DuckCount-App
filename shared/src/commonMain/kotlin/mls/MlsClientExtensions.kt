@@ -19,71 +19,121 @@ import uniffi.lidory_crypto_core.ProcessedMessage
 import uniffi.lidory_crypto_core.VouchedMember
 import kotlin.io.encoding.Base64
 
-/** What reading an application message out of a group came to. */
-internal sealed interface ApplicationMessageReading {
+/** What reading a message out of a channel came to, see [readChannelMessage]. */
+internal sealed interface ChannelMessageReading {
 
     /**
-     * The plaintext, from the member MLS authenticated as its sender, and whether they
-     * signed it with the key pinned for them: false for anybody this device has not chosen
-     * to trust.
+     * The plaintext of an application message, from the member MLS authenticated as its sender, and
+     * whether they signed it with the key pinned for them, false for anybody this device has not
+     * chosen to trust, sent in [epoch] of the group, which they were at then.
      */
     class Read(
         val senderUserUuid: String,
         val payload: ByteArray,
         val isSenderPinned: Boolean,
-    ) : ApplicationMessageReading
+        val epoch: Long,
+    ) : ChannelMessageReading
 
     /**
-     * The message will never be read: it is malformed, it is not an application message,
-     * the group it belongs to is not on this device, or reading it would grow that group
-     * past the most a group may store, its sender having skipped too many messages.
+     * The peer's update of their own leaf, taken: [committerUserUuid] renewed it, which took the
+     * group, and them, to [epoch]. Whether a key is pinned for them, [isCommitterPinned]: the update
+     * is refused when another one is, so a pin is theirs. Nothing else to act on, the channel holding
+     * the same two members.
      */
-    data object Unreadable : ApplicationMessageReading
+    class Update(
+        val committerUserUuid: String,
+        val isCommitterPinned: Boolean,
+        val epoch: Long,
+    ) : ChannelMessageReading
+
+    /**
+     * The message will never be read: it is malformed, it is a Commit other than the peer's update
+     * of their own leaf or a Proposal, the group it belongs to is not on this device, or reading it
+     * would grow that group past the most a group may store, its sender having skipped too many
+     * messages.
+     */
+    data object Unreadable : ChannelMessageReading
 
     /**
      * The user's own storage failed before anything was stored, so the same message can
      * be read again later.
      */
-    data object Retry : ApplicationMessageReading
+    data object Retry : ChannelMessageReading
 }
 
 /**
- * Reads the application message a peer encrypted to the group [mlsGroupId].
+ * Reads the message a peer sent to the group [mlsGroupId], see [MlsGroup.processChannelMessage]: an
+ * application message, or the peer's update of their own leaf, which renews it and takes the group
+ * to the next epoch, see [channel.ChannelLeafRenewal].
  *
  * Reading consumes the message: MLS deletes the key that decrypts it as soon as the new
  * state is stored, so a message that was read has to be acted on, or kept, by the caller.
  *
- * Anything else, a Commit or a Proposal, is unreadable, and refused before it can change
- * the group. Every group a message is read in is shared with one peer and never changes,
- * and which group that is, its sender names: the roster [joinGroupFrom] checked would
- * otherwise be theirs to change. The user's groups of several members are the exception
- * this device holds, whose creator changes them, which the group sync reads in instead, see
- * [processGroupMessageIn], and which a direct message naming one is never read in: the
- * direct-message sync checks and reads under [group.withGroupJoinLock], which a group is
- * joined and saved as one of them under, see [message.DirectMessageSync].
+ * Anything else, any other Commit, a resync from outside the group or a Proposal, is unreadable, and
+ * refused before it can change the group. Every group a message is read in is shared with one peer
+ * and never changes members, and which group that is, its sender names: the roster [joinGroupFrom]
+ * checked would otherwise be theirs to change. The user's groups of several members are the
+ * exception this device holds, whose creator changes them, which the group sync reads in instead,
+ * see [processGroupMessageIn], and which a direct message naming one is never read in: the
+ * direct-message sync checks and reads under [group.withGroupJoinLock], which a group is joined and
+ * saved as one of them under, see [message.DirectMessageSync].
+ *
+ * So is a peer's update holding another key than the one pinned for them, refused for that, see
+ * [MlsException.IdentityKeyMismatch], which nothing else they send would show.
  */
-internal suspend fun MlsClient.readApplicationMessage(
+internal suspend fun MlsClient.readChannelMessage(
     mlsGroupId: ByteArray,
     message: ByteArray,
-): ApplicationMessageReading {
-    val read = try {
+): ChannelMessageReading {
+    val processed = try {
         withGroup(mlsGroupId = mlsGroupId) { group ->
-            group.readApplicationMessage(message = message)
+            group.processChannelMessage(message = message)
         }
     } catch (exception: MlsException) {
         return if (exception.isRetryable()) {
-            ApplicationMessageReading.Retry
+            ChannelMessageReading.Retry
         } else {
-            ApplicationMessageReading.Unreadable
+            ChannelMessageReading.Unreadable
         }
     }
 
-    return ApplicationMessageReading.Read(
-        senderUserUuid = read.senderUserUuid,
-        payload = read.payload,
-        isSenderPinned = read.isSenderPinned,
-    )
+    return when (processed) {
+        is ProcessedMessage.ApplicationMessage -> ChannelMessageReading.Read(
+            senderUserUuid = processed.senderUserUuid,
+            payload = processed.payload,
+            isSenderPinned = processed.isSenderPinned,
+            epoch = checkNotNull(privateMessageEpochOf(message = message)) {
+                "Every application message the library reads is a PrivateMessage."
+            },
+        )
+
+        is ProcessedMessage.Commit -> {
+            // Never absent, the library says, the peer still in the channel once it is applied.
+            val committerUuid = processed.committerUserUuid ?: return ChannelMessageReading.Unreadable
+
+            ChannelMessageReading.Update(
+                committerUserUuid = committerUuid,
+                isCommitterPinned = isPinned(peerUuid = committerUuid),
+                epoch = processed.epoch.toLong(),
+            )
+        }
+
+        // Never returned for a channel, see MlsGroup.processChannelMessage.
+        is ProcessedMessage.Proposal, ProcessedMessage.Ignored -> ChannelMessageReading.Unreadable
+    }
 }
+
+/**
+ * Whether a key is pinned for [peerUuid], for a peer whose update was just taken, see
+ * [ChannelMessageReading.Update]. False when the pin could not be read: the update is taken all
+ * the same, and the peer goes unnoted, as for an unpinned one.
+ */
+private suspend fun MlsClient.isPinned(peerUuid: String): Boolean =
+    try {
+        pinnedSignatureKeyFor(peerUuid = peerUuid) != null
+    } catch (_: MlsException) {
+        false
+    }
 
 /**
  * Encrypts [payload] for the members of the group [mlsGroupId].
@@ -278,6 +328,47 @@ internal suspend fun MlsClient.applyPendingCommitIn(mlsGroupId: ByteArray, group
 internal suspend fun MlsClient.discardPendingCommitIn(mlsGroupId: ByteArray) =
     withGroup(mlsGroupId = mlsGroupId) { group -> group.clearPendingCommit() }
 
+/** An update of the user's own leaf in a channel, see [channelUpdateIn]: [commit], built in [epoch]. */
+internal class ChannelUpdate(val epoch: Long, val commit: ByteArray)
+
+/**
+ * Builds an update of the user's own leaf in the channel [mlsGroupId], see [MlsGroup.update], and
+ * returns it, or null when the channel is past [latestEpoch], the latest epoch to build it in, if
+ * any, see [channel.ChannelLeafRenewal]. It stays pending until [applyChannelUpdateIn] or
+ * [discardPendingCommitIn].
+ *
+ * A Commit already pending is discarded first: none goes out but one recorded beforehand, see
+ * [database.data.local.entity.PendingChannelUpdateEntity], and this is only built where none is.
+ */
+internal suspend fun MlsClient.channelUpdateIn(mlsGroupId: ByteArray, latestEpoch: Long?): ChannelUpdate? =
+    withGroup(mlsGroupId = mlsGroupId) { group ->
+        val epoch = group.epoch().toLong()
+
+        if (latestEpoch != null && epoch > latestEpoch) return@withGroup null
+
+        if (group.hasPendingCommit()) group.clearPendingCommit()
+
+        ChannelUpdate(epoch = epoch, commit = group.update())
+    }
+
+/**
+ * Applies the update of the user's pending in the channel [mlsGroupId], once the server stored it,
+ * see [channelUpdateIn].
+ */
+internal suspend fun MlsClient.applyChannelUpdateIn(mlsGroupId: ByteArray) =
+    withGroup(mlsGroupId = mlsGroupId) { group -> group.applyPendingCommit() }
+
+/**
+ * Whether a Commit of the user's is pending in the group [mlsGroupId], or null when this device no
+ * longer holds the group.
+ */
+internal suspend fun MlsClient.hasPendingCommitIn(mlsGroupId: ByteArray): Boolean? =
+    try {
+        withGroup(mlsGroupId = mlsGroupId) { group -> group.hasPendingCommit() }
+    } catch (_: MlsException.GroupNotFound) {
+        null
+    }
+
 /**
  * Deletes a group this device has no further use for.
  *
@@ -386,10 +477,10 @@ internal suspend fun MlsClient.inspectGroupWelcome(welcome: ByteArray, groupUuid
     }
 
 /**
- * A group of several members joined from a Welcome, see [joinGroupOf]: its MLS id, [mlsGroupId],
+ * A group joined from a Welcome, see [joinGroupOf] and [joinGroupFrom]: its MLS id, [mlsGroupId],
  * and whether the Welcome was sealed to the user's last-resort key package, [isFromLastResort],
  * which outlives the join, so that the user's leaf is to be renewed at once, see
- * [group.GroupSync.renewLeaves].
+ * [group.GroupSync.renewLeaves] and [channel.ChannelLeafRenewal].
  */
 internal class JoinedGroup(val mlsGroupId: ByteArray, val isFromLastResort: Boolean)
 
@@ -431,13 +522,14 @@ internal suspend fun MlsClient.joinGroupOf(
     }
 
 /**
- * Joins the group [welcome] was sealed for, and returns its id, pinning [peerUuid] when
- * [pinPeer] says this device already trusts them, and leaving that to [pinPeerIn] otherwise.
+ * Joins the group [welcome] was sealed for, and returns it, see [JoinedGroup], pinning [peerUuid]
+ * when [pinPeer] says this device already trusts them, and leaving that to [pinPeerIn] otherwise.
  *
  * A join that pins stores the group before it writes the pin, see [MlsClient.joinGroup], so its
- * storage failing can leave the group joined and its Welcome spent, refused ever after. Its id is
- * read from the Welcome first, see [MlsClient.inspectWelcome], and such a join is recovered under
- * it, the peer pinned from the group as [pinPeerIn] does.
+ * storage failing can leave the group joined and its Welcome spent, refused ever after. The Welcome
+ * is read first, see [MlsClient.inspectWelcome], and such a join is recovered under the id it
+ * names, the peer pinned from the group as [pinPeerIn] does, and whether it was sealed to the user's
+ * last-resort key package as it says.
  *
  * [peerUuid] is who the server says sent the Welcome, which it knows from their session.
  * The join is refused unless the group holds exactly the user and [peerUuid], so a
@@ -454,28 +546,30 @@ internal suspend fun MlsClient.joinGroupFrom(
     welcome: ByteArray,
     peerUuid: String,
     pinPeer: Boolean,
-): ByteArray {
+): JoinedGroup {
     val inspected = if (pinPeer) {
-        withContext(Dispatchers.IO) { inspectWelcome(welcome = welcome, expectedGroupUuid = null).mlsGroupId }
+        withContext(Dispatchers.IO) { inspectWelcome(welcome = welcome, expectedGroupUuid = null) }
     } else {
         null
     }
 
     return try {
         withContext(Dispatchers.IO) {
-            joinGroup(
+            val join = joinGroup(
                 welcome = welcome,
                 expectedGroupUuid = null,
                 expectedMembers = listOf(peerUuid),
                 pinMembers = pinPeer,
-            ).mlsGroupId
+            )
+
+            JoinedGroup(mlsGroupId = join.mlsGroupId, isFromLastResort = join.fromLastResort)
         }
     } catch (exception: MlsException.StorageFailed) {
-        if (inspected == null || !holdsGroup(mlsGroupId = inspected)) throw exception
+        if (inspected == null || !holdsGroup(mlsGroupId = inspected.mlsGroupId)) throw exception
 
-        pinPeerIn(mlsGroupId = inspected, peerUuid = peerUuid)
+        pinPeerIn(mlsGroupId = inspected.mlsGroupId, peerUuid = peerUuid)
 
-        inspected
+        JoinedGroup(mlsGroupId = inspected.mlsGroupId, isFromLastResort = inspected.fromLastResort)
     }
 }
 
@@ -690,47 +784,85 @@ private fun MlsGroup.epochKey(groupUuid: String) =
  * vector as the group id is, before the content type. All big-endian.
  */
 internal fun commitEpochOf(message: ByteArray): Long? {
-    var at = 0
+    val header = HeaderReader(message = message)
 
-    fun take(count: Int): ByteArray? =
-        if (at + count > message.size) null else message.copyOfRange(at, at + count).also { at += count }
+    if (header.number(count = 2) != MLS_10) return null
 
-    fun ByteArray.toNumber(): Long = fold(0L) { number, byte -> (number shl 8) or (byte.toLong() and 0xff) }
-
-    // The length of the vector starting here, or null when it says none.
-    fun vectorLength(): Long? {
-        val first = take(1)?.toNumber() ?: return null
-
-        return when (first shr 6) {
-            0L -> first and 0x3f
-            1L -> ((first and 0x3f) shl 8) or (take(1)?.toNumber() ?: return null)
-            2L -> ((first and 0x3f) shl 24) or (take(3)?.toNumber() ?: return null)
-            else -> null
-        }
-    }
-
-    if (take(2)?.toNumber() != MLS_10) return null
-
-    val wireFormat = take(2)?.toNumber()
+    val wireFormat = header.number(count = 2)
 
     if (wireFormat != PRIVATE_MESSAGE && wireFormat != PUBLIC_MESSAGE) return null
 
-    take(vectorLength()?.toInt() ?: return null) ?: return null
+    header.skipVector() ?: return null
 
-    val epoch = take(8)?.toNumber() ?: return null
+    val epoch = header.number(count = 8) ?: return null
 
     // An epoch past what a signed 64-bit integer holds is one no group reaches.
     if (epoch < 0) return null
 
     if (wireFormat == PUBLIC_MESSAGE) {
-        if (take(1)?.toNumber() != NEW_MEMBER_COMMIT) return null
+        if (header.number(count = 1) != NEW_MEMBER_COMMIT) return null
 
-        take(vectorLength()?.toInt() ?: return null) ?: return null
+        header.skipVector() ?: return null
     }
 
-    if (take(1)?.toNumber() != COMMIT) return null
+    if (header.number(count = 1) != COMMIT) return null
 
     return epoch
+}
+
+/**
+ * The epoch the MLS `PrivateMessage` [message] was sent in, read from its cleartext header as
+ * [commitEpochOf] reads it, or null when it is none: of a message the library read, what epoch its
+ * sender was at, the header being among what the library authenticates, see [readChannelMessage].
+ */
+internal fun privateMessageEpochOf(message: ByteArray): Long? {
+    val header = HeaderReader(message = message)
+
+    if (header.number(count = 2) != MLS_10 || header.number(count = 2) != PRIVATE_MESSAGE) return null
+
+    header.skipVector() ?: return null
+
+    return header.number(count = 8)?.takeIf { it >= 0 }
+}
+
+/** Reads the cleartext header of an MLS message front to back, see [commitEpochOf]. */
+private class HeaderReader(private val message: ByteArray) {
+    private var at = 0
+
+    /** The next [count] bytes as a big-endian number, or null when the message ends first. */
+    fun number(count: Int): Long? {
+        if (at + count > message.size) return null
+
+        val number = (at until at + count).fold(0L) { number, index ->
+            (number shl 8) or (message[index].toLong() and 0xff)
+        }
+
+        at += count
+
+        return number
+    }
+
+    /**
+     * Skips the vector starting here, a variable-length integer of one, two or four bytes as its
+     * first two bits say, then that many bytes, or returns null when the message ends first or the
+     * length says none.
+     */
+    fun skipVector(): Unit? {
+        val first = number(count = 1) ?: return null
+
+        val length = when (first shr 6) {
+            0L -> first and 0x3f
+            1L -> ((first and 0x3f) shl 8) or (number(count = 1) ?: return null)
+            2L -> ((first and 0x3f) shl 24) or (number(count = 3) ?: return null)
+            else -> return null
+        }
+
+        if (at + length > message.size) return null
+
+        at += length.toInt()
+
+        return Unit
+    }
 }
 
 /**

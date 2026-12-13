@@ -7,13 +7,13 @@ import database.domain.CurrencyCatalog
 import group.FIRST_GROUP_REVISION
 import group.FIRST_KEY_GENERATION
 import kotlinx.coroutines.runBlocking
-import mls.ApplicationMessageReading
+import mls.ChannelMessageReading
 import mls.ConsumeKeyPackageDto
 import mls.InMemoryMlsStore
 import mls.MlsIdentityError
 import mls.holdsGroup
 import mls.inviteeKeyPackage
-import mls.readApplicationMessage
+import mls.readChannelMessage
 import uniffi.lib_duckcount.MlsClient
 import uniffi.lidory_crypto_core.MlsNamespace
 import uniffi.lidory_crypto_core.generateSymmetricEncryptionKey
@@ -191,8 +191,8 @@ class ContactRequestSenderTest {
             pinMembers = false,
         ).mlsGroupId
 
-        val reading = assertIs<ApplicationMessageReading.Read>(
-            carol.readApplicationMessage(mlsGroupId = requestGroupId, message = envelope.message),
+        val reading = assertIs<ChannelMessageReading.Read>(
+            carol.readChannelMessage(mlsGroupId = requestGroupId, message = envelope.message),
         )
 
         assertContentEquals(profileEncryptionKey, assertNotNull(ContactCard.parse(reading.payload)).profileEncryptionKey)

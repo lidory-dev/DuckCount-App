@@ -5,6 +5,7 @@ import database.data.local.entity.ContactEntity
 import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.IdentityConflictEntity
 import database.data.local.entity.KeyRequestBudgetEntity
+import database.data.local.entity.PendingChannelUpdateEntity
 import database.data.local.entity.PendingExpenseKeyEntity
 import database.data.local.entity.PendingExpenseKeyState
 import database.data.local.entity.PendingProfileKeyEntity
@@ -298,6 +299,16 @@ internal object NoChannels : DirectChannelDao {
     override suspend fun markJoined(peerUuid: String) = error("Not used here")
     override suspend fun setReplyBudgetFullAt(peerUuid: String, fullAt: Long) = error("Not used here")
     override suspend fun countWelcomeAttachment(peerUuid: String) = error("Not used here")
+    override suspend fun getHeld(): List<DirectChannelEntity> = error("Not used here")
+    override suspend fun setLeafRenewalDueAt(peerUuid: String, mlsGroupId: ByteArray, dueAt: Long) = error("Not used here")
+    override suspend fun notePeerEpoch(peerUuid: String, mlsGroupId: ByteArray, epoch: Long) = error("Not used here")
+    override suspend fun getPendingUpdates(): List<PendingChannelUpdateEntity> = error("Not used here")
+    override suspend fun getPendingUpdate(peerUuid: String): PendingChannelUpdateEntity? = error("Not used here")
+    override suspend fun insertPendingUpdate(update: PendingChannelUpdateEntity) = error("Not used here")
+    override suspend fun deletePendingUpdate(peerUuid: String) = error("Not used here")
+
+    override suspend fun markRenewed(peerUuid: String, mlsGroupId: ByteArray, commitEpoch: Long, dueAt: Long) =
+        error("Not used here")
 }
 
 /** No expense key awaited from anybody. */

@@ -1,9 +1,12 @@
 package database.data.local.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import database.data.local.entity.DirectChannelEntity
+import database.data.local.entity.PendingChannelUpdateEntity
 
 @Dao
 interface DirectChannelDao {
@@ -49,8 +52,84 @@ interface DirectChannelDao {
     @Query(
         """UPDATE DirectChannelEntity
         SET mlsGroupId = NULL, previousMlsGroupId = NULL, olderMlsGroupId = NULL,
-            pendingWelcome = NULL, pendingWelcomeSince = NULL, welcomeAttachCount = 0
+            pendingWelcome = NULL, pendingWelcomeSince = NULL, welcomeAttachCount = 0,
+            leafRenewalDueAt = NULL, peerEpoch = NULL
         WHERE peerUuid = :peerUuid""",
     )
     suspend fun clear(peerUuid: String)
+
+    /** Every channel holding a group, whose leaf in it may be due, see `channel.ChannelLeafRenewal`. */
+    @Query("SELECT * FROM DirectChannelEntity WHERE mlsGroupId IS NOT NULL")
+    suspend fun getHeld(): List<DirectChannelEntity>
+
+    /**
+     * Records that the user's leaf in [mlsGroupId] is next due at [dueAt], see
+     * [DirectChannelEntity.leafRenewalDueAt], unless the channel to [peerUuid] moved on from it.
+     */
+    @Query(
+        """UPDATE DirectChannelEntity SET leafRenewalDueAt = :dueAt
+        WHERE peerUuid = :peerUuid AND mlsGroupId = :mlsGroupId""",
+    )
+    suspend fun setLeafRenewalDueAt(peerUuid: String, mlsGroupId: ByteArray, dueAt: Long)
+
+    /**
+     * Records that [peerUuid] was read at [epoch] of [mlsGroupId], see
+     * [DirectChannelEntity.peerEpoch], unless the channel to them moved on from it, or they were read
+     * at a later one already.
+     */
+    @Query(
+        """UPDATE DirectChannelEntity SET peerEpoch = :epoch
+        WHERE peerUuid = :peerUuid AND mlsGroupId = :mlsGroupId AND (peerEpoch IS NULL OR peerEpoch < :epoch)""",
+    )
+    suspend fun notePeerEpoch(peerUuid: String, mlsGroupId: ByteArray, epoch: Long)
+
+    /** Every update of the user's waiting on the server, see [PendingChannelUpdateEntity]. */
+    @Query("SELECT * FROM PendingChannelUpdateEntity")
+    suspend fun getPendingUpdates(): List<PendingChannelUpdateEntity>
+
+    /** The update of the user's waiting on the server in a channel to [peerUuid], if any. */
+    @Query("SELECT * FROM PendingChannelUpdateEntity WHERE peerUuid = :peerUuid")
+    suspend fun getPendingUpdate(peerUuid: String): PendingChannelUpdateEntity?
+
+    /** Records an update before it first goes out, see [PendingChannelUpdateEntity]. */
+    @Insert
+    suspend fun insertPendingUpdate(update: PendingChannelUpdateEntity)
+
+    @Query("DELETE FROM PendingChannelUpdateEntity WHERE peerUuid = :peerUuid")
+    suspend fun deletePendingUpdate(peerUuid: String)
+
+    /**
+     * Records that the user's update built in [commitEpoch] of [mlsGroupId] was applied, unless the
+     * channel to [peerUuid] moved on from it: their leaf is next due at [dueAt], and the peer, if not
+     * read since the group was recorded, is taken to be at [commitEpoch], see
+     * [DirectChannelEntity.peerEpoch].
+     */
+    @Query(
+        """UPDATE DirectChannelEntity SET leafRenewalDueAt = :dueAt, peerEpoch = COALESCE(peerEpoch, :commitEpoch)
+        WHERE peerUuid = :peerUuid AND mlsGroupId = :mlsGroupId""",
+    )
+    suspend fun markRenewed(peerUuid: String, mlsGroupId: ByteArray, commitEpoch: Long, dueAt: Long)
+
+    /** Drops [update], which the server stored and this device applied, see [markRenewed]. */
+    @Transaction
+    suspend fun takeAppliedUpdate(update: PendingChannelUpdateEntity, dueAt: Long) {
+        deletePendingUpdate(peerUuid = update.peerUuid)
+        markRenewed(
+            peerUuid = update.peerUuid,
+            mlsGroupId = update.mlsGroupId,
+            commitEpoch = update.commitEpoch,
+            dueAt = dueAt,
+        )
+    }
+
+    /**
+     * Drops [update], which the server did not store, and has the user's leaf due again at [dueAt],
+     * or when it was due, when null, see [setLeafRenewalDueAt].
+     */
+    @Transaction
+    suspend fun dropUpdate(update: PendingChannelUpdateEntity, dueAt: Long?) {
+        deletePendingUpdate(peerUuid = update.peerUuid)
+
+        if (dueAt != null) setLeafRenewalDueAt(peerUuid = update.peerUuid, mlsGroupId = update.mlsGroupId, dueAt = dueAt)
+    }
 }

@@ -4,8 +4,11 @@ import androidx.room.Room
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.NativeSQLiteDriver
 import androidx.sqlite.execSQL
+import database.data.local.entity.ContactRequestEntity
+import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.MembershipChangeKind
+import database.data.local.entity.PendingChannelUpdateEntity
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.domain.CurrencyCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -25,7 +28,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
+private const val BOB = "22222222-2222-2222-2222-222222222222"
 private const val CAROL = "33333333-3333-3333-3333-333333333333"
+
+private const val REQUEST = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
@@ -34,6 +40,16 @@ private const val VERSION_1_IDENTITY_HASH = "e52733787107070a4fbba3ba59f1d956"
 
 /** The identity of version 3, as `shared/schemas/database.AppDatabase/3.json` records it. */
 private const val VERSION_3_IDENTITY_HASH = "d7d7e8cf0eb6f698e62fee2283fed3c0"
+
+/** The identity of version 4, as `shared/schemas/database.AppDatabase/4.json` records it. */
+private const val VERSION_4_IDENTITY_HASH = "fb21c691c9a68e31a1cf7ec2ea4e04f7"
+
+/** What version 5 adds to tables that were there before it, as `ALTER TABLE` takes it off again. */
+private val VERSION_5_COLUMNS = listOf(
+    "DirectChannelEntity DROP COLUMN leafRenewalDueAt",
+    "DirectChannelEntity DROP COLUMN peerEpoch",
+    "ContactRequestEntity DROP COLUMN isFromLastResort",
+)
 
 /**
  * What a database a released build wrote comes to once a later one opens it, see the versions in
@@ -63,9 +79,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 1 is version 2 without `ContactEntity.unreadProfileUpdates` and
-     * `MemberProfileEntity.profileRevision`, the two tables that changed, nor what versions 3 and 4
-     * add: so the file is made by this build, the columns taken off and the version put back. The
-     * table version 3 adds is made only if it is not there, and can stay.
+     * `MemberProfileEntity.profileRevision`, the two tables that changed, nor what versions 3, 4 and
+     * 5 add: so the file is made by this build, the columns taken off and the version put back. The
+     * tables versions 3 and 5 add are made only if they are not there, and can stay.
      */
     private suspend fun writeVersion1WithAliceAndCarol() {
         open().apply { contactDao.getUserUuids() }.close()
@@ -75,6 +91,7 @@ class DatabaseMigrationTest {
         connection.execSQL("ALTER TABLE ContactEntity DROP COLUMN unreadProfileUpdates")
         connection.execSQL("ALTER TABLE MemberProfileEntity DROP COLUMN profileRevision")
         dropVersion4Columns(connection)
+        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_1_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 1")
         connection.execSQL(
@@ -99,9 +116,9 @@ class DatabaseMigrationTest {
 
     /**
      * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt` and `isLeafFromLastResort`, and
-     * `PendingMembershipChangeEntity.sentAt`: so the file is made by this build, with a group the
-     * user is in and a change of theirs pending there, the columns taken off and the version put
-     * back.
+     * `PendingMembershipChangeEntity.sentAt`, nor what version 5 adds: so the file is made by this
+     * build, with a group the user is in and a change of theirs pending there, the columns taken off
+     * and the version put back.
      */
     private suspend fun writeVersion3WithAGroup() {
         open().apply {
@@ -134,9 +151,100 @@ class DatabaseMigrationTest {
         val connection = NativeSQLiteDriver().open(path)
 
         dropVersion4Columns(connection)
+        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_3_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 3")
         connection.close()
+    }
+
+    /**
+     * Version 4 is version 5 without `PendingChannelUpdateEntity`,
+     * `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`:
+     * so the file is made by this build, with a channel and an opened request, the table dropped, the
+     * columns taken off and the version put back.
+     */
+    private suspend fun writeVersion4WithAChannelAndARequest() {
+        open().apply {
+            directChannelDao.upsert(
+                DirectChannelEntity(
+                    peerUuid = BOB,
+                    mlsGroupId = byteArrayOf(5, 5),
+                    previousMlsGroupId = null,
+                    olderMlsGroupId = null,
+                    pendingWelcome = null,
+                    pendingWelcomeSince = null,
+                    replyBudgetFullAt = 1000,
+                ),
+            )
+            contactRequestDao.insertNew(
+                listOf(
+                    ContactRequestEntity(
+                        uuid = REQUEST,
+                        senderUserUuid = CAROL,
+                        ciphertext = "request",
+                        createdAt = "2027-01-15T08:00:00.000Z",
+                        mlsGroupId = byteArrayOf(6, 6),
+                        profileEncryptionKey = byteArrayOf(7, 7),
+                    ),
+                ),
+            )
+        }.close()
+
+        val connection = NativeSQLiteDriver().open(path)
+
+        connection.execSQL("DROP TABLE PendingChannelUpdateEntity")
+        VERSION_5_COLUMNS.forEach { connection.execSQL("ALTER TABLE $it") }
+        connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_4_IDENTITY_HASH'")
+        connection.execSQL("PRAGMA user_version = 4")
+        connection.close()
+    }
+
+    /**
+     * The channel's first renewal is drawn by the next sync, see `channel.ChannelLeafRenewal`, and
+     * its peer taken to be in step until read; the request reads as opened from a one-time key
+     * package, which renews nothing at once.
+     */
+    @Test
+    fun `a channel and a request written by version 4 come through to version 5`() = runBlocking<Unit> {
+        writeVersion4WithAChannelAndARequest()
+
+        val database = open()
+
+        try {
+            val channel = assertNotNull(database.directChannelDao.get(peerUuid = BOB))
+
+            assertContentEquals(byteArrayOf(5, 5), channel.mlsGroupId)
+            assertEquals(1000L, channel.replyBudgetFullAt)
+            assertNull(channel.leafRenewalDueAt)
+            assertNull(channel.peerEpoch)
+            assertTrue(database.directChannelDao.getPendingUpdates().isEmpty())
+
+            val request = assertNotNull(database.contactRequestDao.getOpened(uuid = REQUEST))
+
+            assertContentEquals(byteArrayOf(6, 6), request.mlsGroupId)
+            assertFalse(request.isFromLastResort)
+
+            database.directChannelDao.insertPendingUpdate(
+                PendingChannelUpdateEntity(
+                    peerUuid = BOB,
+                    mlsGroupId = byteArrayOf(5, 5),
+                    commitMessage = byteArrayOf(8),
+                    commitEpoch = 3,
+                ),
+            )
+            database.directChannelDao.takeAppliedUpdate(
+                update = assertNotNull(database.directChannelDao.getPendingUpdate(peerUuid = BOB)),
+                dueAt = 42,
+            )
+
+            val renewed = assertNotNull(database.directChannelDao.get(peerUuid = BOB))
+
+            assertEquals(42L, renewed.leafRenewalDueAt)
+            assertEquals(3L, renewed.peerEpoch)
+            assertNull(database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        } finally {
+            database.close()
+        }
     }
 
     /** Its first renewal is drawn by the next sync, see `group.GroupSync.renewLeaves`. */

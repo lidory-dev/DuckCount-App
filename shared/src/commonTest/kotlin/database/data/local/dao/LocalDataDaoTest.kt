@@ -71,6 +71,20 @@ class LocalDataDaoTest {
         assertTrue("RejoinConfirmationEntity" in wiped.tables, "left behind: ${wiped.tables}")
     }
 
+    /**
+     * An update of the user's leaf in a channel the server was not heard to store goes with the
+     * channel, whose group the log-out takes: the next account to sign in has no channel to send it
+     * in.
+     */
+    @Test
+    fun `a log-out wipes the channel updates waiting on the server`() = runBlocking<Unit> {
+        val wiped = Wiped()
+
+        wiped.deleteAll()
+
+        assertTrue("PendingChannelUpdateEntity" in wiped.tables, "left behind: ${wiped.tables}")
+    }
+
     @Test
     fun `a log-out wipes who the user blocked`() = runBlocking<Unit> {
         val wiped = Wiped()
@@ -100,6 +114,7 @@ private class Wiped : LocalDataDao {
     override suspend fun deleteOutgoingContactRequests() { tables += "OutgoingContactRequestEntity" }
     override suspend fun deleteContacts() { tables += "ContactEntity" }
     override suspend fun deleteDirectChannels() { tables += "DirectChannelEntity" }
+    override suspend fun deletePendingChannelUpdates() { tables += "PendingChannelUpdateEntity" }
     override suspend fun deleteIdentityConflicts() { tables += "IdentityConflictEntity" }
     override suspend fun deleteBlockedUsers() { tables += "BlockedUserEntity" }
     override suspend fun deleteOneTimeExpenseKeys() { tables += "OneTimeExpenseKeyEntity" }

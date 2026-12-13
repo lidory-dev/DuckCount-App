@@ -5,6 +5,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
@@ -107,14 +108,8 @@ class DirectMessageApi(
         // Read off the response as it comes back, a NetworkError having no room for it.
         var refusal: SendDirectMessageError? = null
 
-        val sent = client.execute<Unit> {
-            client.httpClient.post(urlString = DuckCountRoutes.Message.MESSAGES) {
-                sendTimeoutMillisOf(body = body)?.let { millis -> timeout { requestTimeoutMillis = millis } }
-                setBody(body)
-                contentType(ContentType.Application.Json)
-            }.also { response ->
-                refusal = refusalOf(status = response.status, headers = response.headers)
-            }
+        val sent = post(body = body) { response ->
+            refusal = refusalOf(status = response.status, headers = response.headers)
         }
 
         return when (sent) {
@@ -122,6 +117,47 @@ class DirectMessageApi(
             is Result.Error -> Result.Error(refusal ?: SendDirectMessageError.Network(sent.error))
         }
     }
+
+    /**
+     * Sends [SendDirectMessageBody.recipientUserUuid] a Commit to the channel the two of them share,
+     * the user's update of their own leaf, see `channel.ChannelLeafRenewal`, which the server keeps
+     * one of for each channel and epoch, see [ChannelCommitAnswer] for what it answers.
+     */
+    suspend fun sendChannelCommit(body: SendDirectMessageBody): ChannelCommitAnswer {
+        var refusal: ChannelCommitAnswer? = null
+
+        val sent = post(body = body) { response ->
+            refusal = when (response.status) {
+                HttpStatusCode.Conflict -> ChannelCommitAnswer.Taken
+
+                else -> when (val refused = refusalOf(status = response.status, headers = response.headers)) {
+                    is SendDirectMessageError.RateLimited -> ChannelCommitAnswer.RateLimited(
+                        retryAfterSeconds = refused.retryAfterSeconds,
+                        scope = refused.scope,
+                    )
+
+                    SendDirectMessageError.RecipientDeleted -> ChannelCommitAnswer.RecipientDeleted
+
+                    is SendDirectMessageError.Network, null -> null
+                }
+            }
+        }
+
+        return when (sent) {
+            is Result.Success -> ChannelCommitAnswer.Stored
+            is Result.Error -> refusal ?: channelCommitAnswerOf(error = sent.error)
+        }
+    }
+
+    /** Posts [body] to `POST /messages`, handing [read] the response as it comes back. */
+    private suspend fun post(body: SendDirectMessageBody, read: (HttpResponse) -> Unit): Result<Unit, NetworkError> =
+        client.execute<Unit> {
+            client.httpClient.post(urlString = DuckCountRoutes.Message.MESSAGES) {
+                sendTimeoutMillisOf(body = body)?.let { millis -> timeout { requestTimeoutMillis = millis } }
+                setBody(body)
+                contentType(ContentType.Application.Json)
+            }.also(read)
+        }
 
     /**
      * Acknowledges messages the caller is done with, deleting them. At most
@@ -159,6 +195,60 @@ sealed interface SendDirectMessageError : Error {
     /** The server could not be reached, or refused the call for any other reason. */
     data class Network(val error: NetworkError) : SendDirectMessageError
 }
+
+/**
+ * What `POST /messages` answered a Commit to a channel, see [DirectMessageApi.sendChannelCommit]:
+ * the server reads its group and epoch from the Commit's cleartext header, and stores it only when it
+ * recorded no Commit for the two users, that group and that epoch or a later one, whichever of them
+ * sent it.
+ */
+sealed interface ChannelCommitAnswer {
+
+    /**
+     * Stored: the server took this Commit for its epoch, now or, as the same bytes sent again by the
+     * same user, before, its answer lost. The user applies it.
+     */
+    data object Stored : ChannelCommitAnswer
+
+    /**
+     * The JSON `409` of a Commit for an epoch another Commit is recorded for, or below one: the
+     * peer's update took that epoch first. Nothing was stored, and the Commit is of no use any more:
+     * the user reads the peer's.
+     */
+    data object Taken : ChannelCommitAnswer
+
+    /** Refused for the limit [scope] names, see [SendDirectMessageError.RateLimited]. Nothing was stored. */
+    data class RateLimited(val retryAfterSeconds: Long, val scope: MessageLimitScope) : ChannelCommitAnswer
+
+    /** The peer deleted their account, see [SendDirectMessageError.RecipientDeleted]. Nothing was stored. */
+    data object RecipientDeleted : ChannelCommitAnswer
+
+    /**
+     * Refused before anything was stored: a body the server could not take, a `400`, `413` or `422`,
+     * or a `404`, a recipient it knows nothing of or the proxy in front of it answering every route
+     * while it is being redeployed, which forwards nothing.
+     */
+    data class Refused(val error: NetworkError) : ChannelCommitAnswer
+
+    /**
+     * No answer that says what became of it: the request may never have left, or the Commit may have
+     * been stored and the answer lost, a `5xx` the proxy may return after it was included. Only
+     * sending it again can tell.
+     */
+    data class Failed(val error: NetworkError) : ChannelCommitAnswer
+}
+
+/** What a Commit to a channel that failed with [error] answered, see [ChannelCommitAnswer]. */
+internal fun channelCommitAnswerOf(error: NetworkError): ChannelCommitAnswer =
+    when (error) {
+        NetworkError.BAD_REQUEST,
+        NetworkError.NOT_FOUND,
+        NetworkError.PAYLOAD_TOO_LARGE,
+        NetworkError.UNPROCESSABLE_ENTITY,
+        -> ChannelCommitAnswer.Refused(error = error)
+
+        else -> ChannelCommitAnswer.Failed(error = error)
+    }
 
 /**
  * Which of the server's two limits on `POST /messages` refused a message, as the `429` names it

@@ -12,4 +12,5 @@ class OpenedContactRequest(
     val senderFullName: String?,
     val isAcceptanceSent: Boolean,
     val handedProfileKeyHash: String?,
+    val isFromLastResort: Boolean,
 )

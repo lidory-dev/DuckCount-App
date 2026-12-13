@@ -4,11 +4,11 @@ import contact.ContactSyncError
 import database.data.remote.DirectMessageDto
 import database.data.remote.ListDirectMessagesResponse
 import kotlinx.coroutines.runBlocking
-import mls.ApplicationMessageReading
+import mls.ChannelMessageReading
 import mls.InMemoryMlsStore
 import mls.encryptApplicationMessage
 import mls.inviteeKeyPackage
-import mls.readApplicationMessage
+import mls.readChannelMessage
 import networking.pageOf
 import networking.readWholeListing
 import uniffi.lib_duckcount.MlsClient
@@ -89,8 +89,8 @@ class DirectMessageSyncTest {
             assertTrue(adopted.isEmpty())
 
             // Its key not spent: it was never read.
-            assertIs<ApplicationMessageReading.Read>(
-                bob.readApplicationMessage(mlsGroupId = group, message = message),
+            assertIs<ChannelMessageReading.Read>(
+                bob.readChannelMessage(mlsGroupId = group, message = message),
             )
         }
 
@@ -138,8 +138,8 @@ class DirectMessageSyncTest {
                 Result.Error(ContactSyncError.Network(NetworkError.NO_INTERNET))
             },
             isKnownPeer = { true },
-            adopt = { _, _, mlsGroupId -> adopted += mlsGroupId },
-            noteReadIn = { _, _, mlsGroupId -> notedReads += mlsGroupId },
+            adopt = { _, _, mlsGroupId, _ -> adopted += mlsGroupId },
+            noteReadIn = { _, _, mlsGroupId, _ -> notedReads += mlsGroupId },
             claimReply = { _, _ -> false },
             replyIn = { _, _, _ -> },
             handlers = listOf(handler),
@@ -186,8 +186,8 @@ class DirectMessageSyncTest {
         isGroup = { mlsGroupId -> groups.any { it.contentEquals(mlsGroupId) } },
         completeAcceptanceIn = { _, _, _ -> Result.Success(Unit) },
         isKnownPeer = { true },
-        adopt = { _, _, mlsGroupId -> adopted += mlsGroupId },
-        noteReadIn = { _, _, mlsGroupId -> notedReads += mlsGroupId },
+        adopt = { _, _, mlsGroupId, _ -> adopted += mlsGroupId },
+        noteReadIn = { _, _, mlsGroupId, _ -> notedReads += mlsGroupId },
         claimReply = { _, _ -> false },
         replyIn = { _, _, _ -> },
         handlers = listOf(handler),

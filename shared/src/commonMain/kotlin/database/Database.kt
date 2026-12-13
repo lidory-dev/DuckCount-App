@@ -52,6 +52,7 @@ import database.data.local.entity.OneTimeExpenseKeyEntity
 import database.data.local.entity.OneTimeExpenseSettledMarkEntity
 import database.data.local.entity.OutgoingContactRequestEntity
 import database.data.local.entity.OwedExpenseKeyEntity
+import database.data.local.entity.PendingChannelUpdateEntity
 import database.data.local.entity.PendingExpenseKeyEntity
 import database.data.local.entity.PendingGroupCreationEntity
 import database.data.local.entity.PendingMembershipChangeEntity
@@ -85,6 +86,7 @@ import org.koin.mp.KoinPlatform.getKoin
         OutgoingContactRequestEntity::class,
         ContactEntity::class,
         DirectChannelEntity::class,
+        PendingChannelUpdateEntity::class,
         IdentityConflictEntity::class,
         BlockedUserEntity::class,
         OneTimeExpenseKeyEntity::class,
@@ -108,12 +110,14 @@ import org.koin.mp.KoinPlatform.getKoin
     // What each version adds, the one before it being what a released build may still hold, see
     // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
     // 3, `RejoinConfirmationEntity`; 4, `GroupEntity.leafRenewalDueAt` and `isLeafFromLastResort`,
-    // and `PendingMembershipChangeEntity.sentAt`.
-    version = 4,
+    // and `PendingMembershipChangeEntity.sentAt`; 5, `PendingChannelUpdateEntity`,
+    // `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`.
+    version = 5,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)

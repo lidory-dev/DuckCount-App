@@ -53,6 +53,7 @@ val messageModule = module {
             blockedUserDao = get(),
             groupDao = get(),
             handlers = get(),
+            channelLeafRenewal = get(),
         )
     }
 }

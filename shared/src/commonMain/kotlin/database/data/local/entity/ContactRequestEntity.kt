@@ -1,5 +1,6 @@
 package database.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -66,4 +67,12 @@ class ContactRequestEntity(
      * once a contact, whichever they hold.
      */
     val handedProfileKeyHash: String? = null,
+
+    /**
+     * Whether the Welcome to [mlsGroupId] was sealed to the user's last-resort key package, which
+     * outlives the join, set as the request is opened. Once the request group is the channel to its
+     * sender, the user's leaf in it is renewed at once, see `channel.ChannelLeafRenewal`.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val isFromLastResort: Boolean = false,
 )

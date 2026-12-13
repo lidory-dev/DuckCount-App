@@ -3,6 +3,7 @@ package message
 import channel.DirectChannel
 import channel.DirectChannelError
 import channel.DirectChannelRepository
+import database.data.remote.ChannelCommitAnswer
 import database.data.remote.DirectMessageApi
 import database.data.remote.DirectMessageKindDto
 import database.data.remote.ListDirectMessagesResponse
@@ -43,15 +44,17 @@ import util.Result
  *
  * [ensureChannel] and [noteWelcomeAttached] are [DirectChannelRepository.ensureChannel] and
  * [DirectChannelRepository.noteWelcomeAttached], [encrypt] opens the user's MLS client and
- * encrypts with it, see [encryptIn], [post] is [DirectMessageApi.sendDirectMessage], [listWaiting]
- * is [DirectMessageApi.getDirectMessages] and [receiveAccountDeletion] is
- * [ContactRepository.receiveAccountDeletion], or what a test stands in for any of them.
+ * encrypts with it, see [encryptIn], [post] and [postCommit] are [DirectMessageApi.sendDirectMessage]
+ * and [DirectMessageApi.sendChannelCommit], [listWaiting] is [DirectMessageApi.getDirectMessages]
+ * and [receiveAccountDeletion] is [ContactRepository.receiveAccountDeletion], or what a test stands
+ * in for any of them.
  */
 class DirectMessageSender internal constructor(
     private val ensureChannel: suspend (peerUuid: String) -> Result<DirectChannel, DirectChannelError>,
     private val noteWelcomeAttached: suspend (peerUuid: String) -> Unit,
     private val encrypt: suspend (mlsGroupId: ByteArray, payload: ByteArray) -> Result<ByteArray, DirectSendError>,
     private val post: suspend (body: SendDirectMessageBody) -> EmptyResult<SendDirectMessageError>,
+    private val postCommit: suspend (body: SendDirectMessageBody) -> ChannelCommitAnswer,
     private val listWaiting: suspend () -> Result<ListDirectMessagesResponse, NetworkError>,
     private val receiveAccountDeletion: suspend (userUuid: String) -> Unit,
 ) {
@@ -67,6 +70,7 @@ class DirectMessageSender internal constructor(
             encryptIn(mlsIdentityRepository = mlsIdentityRepository, mlsGroupId = mlsGroupId, payload = payload)
         },
         post = directMessageApi::sendDirectMessage,
+        postCommit = directMessageApi::sendChannelCommit,
         listWaiting = directMessageApi::getDirectMessages,
         receiveAccountDeletion = contactRepository::receiveAccountDeletion,
     )
@@ -127,6 +131,30 @@ class DirectMessageSender internal constructor(
             payload = payload,
             kind = kind,
         )
+
+    /**
+     * Sends [recipientUserUuid] [commit], the user's update of their own leaf in [mlsGroupId], a
+     * channel to them, see [channel.ChannelLeafRenewal], and says what the server made of it, see
+     * [ChannelCommitAnswer]: it keeps one Commit for each channel and epoch.
+     *
+     * Never with a Welcome, the peer having been read in the group, and in the very group it was
+     * built in, which the channel may have moved on from since it was. A recipient who deleted their
+     * account is forgotten as for any other message, see [receiveAccountDeletions].
+     */
+    suspend fun sendUpdate(recipientUserUuid: String, mlsGroupId: ByteArray, commit: ByteArray): ChannelCommitAnswer {
+        val answer = postCommit(
+            SendDirectMessageBody(
+                recipientUserUuid = recipientUserUuid,
+                ciphertext = DirectMessageEnvelope(mlsGroupId = mlsGroupId, message = commit).serialize(),
+            ),
+        )
+
+        if (answer == ChannelCommitAnswer.RecipientDeleted) {
+            receiveAccountDeletions(userUuids = listOf(recipientUserUuid))
+        }
+
+        return answer
+    }
 
     private suspend fun sendIn(
         recipientUserUuid: String,

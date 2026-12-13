@@ -980,8 +980,12 @@ private object NoRequests : ContactRequestDao {
     override suspend fun insertNew(contactRequests: List<ContactRequestEntity>) = error("Not used here")
     override suspend fun delete(uuids: List<String>) = error("Not used here")
 
-    override suspend fun markOpened(uuid: String, mlsGroupId: ByteArray, profileEncryptionKey: ByteArray) =
-        error("Not used here")
+    override suspend fun markOpened(
+        uuid: String,
+        mlsGroupId: ByteArray,
+        profileEncryptionKey: ByteArray,
+        isFromLastResort: Boolean,
+    ) = error("Not used here")
 
     override suspend fun setSenderFullName(uuid: String, senderFullName: String) = error("Not used here")
     override suspend fun markAcceptanceSent(uuid: String, handedProfileKeyHash: String?) = error("Not used here")
@@ -1042,6 +1046,7 @@ private object NoLocalData : LocalDataDao {
     override suspend fun deleteOutgoingContactRequests() = error("Not used here")
     override suspend fun deleteContacts() = error("Not used here")
     override suspend fun deleteDirectChannels() = error("Not used here")
+    override suspend fun deletePendingChannelUpdates() = error("Not used here")
     override suspend fun deleteIdentityConflicts() = error("Not used here")
     override suspend fun deleteBlockedUsers() = error("Not used here")
     override suspend fun deleteOneTimeExpenseKeys() = error("Not used here")

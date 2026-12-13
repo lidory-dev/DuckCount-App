@@ -5,6 +5,8 @@ import database.data.local.dao.ContactDao
 import database.data.local.dao.DirectChannelDao
 import database.data.local.dao.IdentityConflictDao
 import database.data.local.entity.DirectChannelEntity
+import group.firstLeafRenewalAfter
+import group.nextLeafRenewalAfter
 import mls.KeyPackageApi
 import mls.MlsIdentityRepository
 import mls.createGroupWith
@@ -130,9 +132,10 @@ class DirectChannelRepository(
 
     /**
      * Records that a message from [peerUuid] was read in [mlsGroupId], which is the only
-     * proof this device gets of anything about the other side's state, see [readIn].
+     * proof this device gets of anything about the other side's state, see [readIn]: sent, or
+     * taken, at [epoch] of it, which they were at then, see [DirectChannelEntity.peerEpoch].
      */
-    suspend fun noteReadIn(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray) =
+    suspend fun noteReadIn(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray, epoch: Long) =
         withPeerLock(peerUuid = peerUuid) {
             val read = readIn(
                 channel = directChannelDao.get(peerUuid = peerUuid),
@@ -147,11 +150,18 @@ class DirectChannelRepository(
                 // a group recorded since may have pushed this one out and deleted it. Adopted,
                 // a group that is gone would be the channel for good.
                 ChannelRead.MOVED -> if (client.holdsGroup(mlsGroupId = mlsGroupId)) {
-                    adoptLocked(client = client, peerUuid = peerUuid, mlsGroupId = mlsGroupId)
+                    adoptLocked(
+                        client = client,
+                        peerUuid = peerUuid,
+                        mlsGroupId = mlsGroupId,
+                        leafRenewalDueAt = firstLeafRenewalAfter(now = nowEpochMilliseconds()),
+                    )
                 }
 
                 ChannelRead.UNCHANGED -> Unit
             }
+
+            directChannelDao.notePeerEpoch(peerUuid = peerUuid, mlsGroupId = mlsGroupId, epoch = epoch)
         }
 
     /**
@@ -206,13 +216,29 @@ class DirectChannelRepository(
      * The one kept before those goes. Three is all a peer gets to make this device hold:
      * every message they send can carry a Welcome to a new group, and joining each one would
      * otherwise leave it stored until a log-out.
+     *
+     * The user's leaf in it is due to be renewed a period on, see
+     * [DirectChannelEntity.leafRenewalDueAt], or at once when the user joined it from their
+     * last-resort key package, [isFromLastResort], which outlives the join.
      */
-    suspend fun adopt(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray) =
+    suspend fun adopt(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray, isFromLastResort: Boolean) =
         withPeerLock(peerUuid = peerUuid) {
-            adoptLocked(client = client, peerUuid = peerUuid, mlsGroupId = mlsGroupId)
+            val now = nowEpochMilliseconds()
+
+            adoptLocked(
+                client = client,
+                peerUuid = peerUuid,
+                mlsGroupId = mlsGroupId,
+                leafRenewalDueAt = if (isFromLastResort) now else nextLeafRenewalAfter(now = now),
+            )
         }
 
-    private suspend fun adoptLocked(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray) {
+    private suspend fun adoptLocked(
+        client: MlsClient,
+        peerUuid: String,
+        mlsGroupId: ByteArray,
+        leafRenewalDueAt: Long,
+    ) {
         val stored = directChannelDao.get(peerUuid = peerUuid)
 
         if (stored?.mlsGroupId.contentEquals(mlsGroupId)) return
@@ -225,12 +251,14 @@ class DirectChannelRepository(
             stored = stored,
             mlsGroupId = mlsGroupId,
             pendingWelcome = null,
+            leafRenewalDueAt = leafRenewalDueAt,
         )
     }
 
     /**
      * Records [mlsGroupId] as the channel to [peerUuid], the groups [stored] held moving down
-     * behind it, newest first, and deletes the one that falls out of the three kept.
+     * behind it, newest first, and deletes the one that falls out of the three kept. The user's
+     * leaf in it is next due at [leafRenewalDueAt], see [DirectChannelEntity.leafRenewalDueAt].
      *
      * Only ever under [withPeerLock]: the row is read before and written after, and two
      * writers at once would each drop the other's group from it, leaving one nothing names.
@@ -241,6 +269,7 @@ class DirectChannelRepository(
         stored: DirectChannelEntity?,
         mlsGroupId: ByteArray,
         pendingWelcome: ByteArray?,
+        leafRenewalDueAt: Long,
     ) {
         val held = listOfNotNull(stored?.mlsGroupId, stored?.previousMlsGroupId, stored?.olderMlsGroupId)
             .filterNot { it.contentEquals(mlsGroupId) }
@@ -254,6 +283,7 @@ class DirectChannelRepository(
                 pendingWelcome = pendingWelcome,
                 pendingWelcomeSince = pendingWelcome?.let { nowEpochMilliseconds() },
                 replyBudgetFullAt = stored?.replyBudgetFullAt,
+                leafRenewalDueAt = leafRenewalDueAt,
             ),
         )
 
@@ -308,6 +338,7 @@ class DirectChannelRepository(
             stored = stored,
             mlsGroupId = creation.mlsGroupId,
             pendingWelcome = creation.welcome,
+            leafRenewalDueAt = nextLeafRenewalAfter(now = nowEpochMilliseconds()),
         )
 
         return Result.Success(DirectChannel(mlsGroupId = creation.mlsGroupId, welcome = creation.welcome))

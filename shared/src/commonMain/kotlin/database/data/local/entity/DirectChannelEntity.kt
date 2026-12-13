@@ -92,4 +92,32 @@ class DirectChannelEntity(
      * budget, the first for the price of a Welcome, which they can attach to any message.
      */
     val replyBudgetFullAt: Long?,
+
+    /**
+     * When the user's leaf in [mlsGroupId] is next due to be renewed, in milliseconds since the
+     * epoch, see `channel.ChannelLeafRenewal`: only an update of the user's own replaces their leaf
+     * key, so a copy of this device's state reads the channel until one of theirs is taken. Set as
+     * the group is recorded: `group.LEAF_RENEWAL_PERIOD` on, give or take its jitter, for a group
+     * built here or joined from a one-time key package; at once for one joined from the user's
+     * last-resort key package, which outlives the join; within a period for one held before and
+     * recorded again. Set a period on again by every update of theirs the server stores, and
+     * pushed back by one it refused.
+     *
+     * Null for a channel this device held before it kept track, which its next sync gives a moment
+     * within the period, and while there is no group.
+     */
+    val leafRenewalDueAt: Long? = null,
+
+    /**
+     * The latest epoch of [mlsGroupId] the peer was read at, see
+     * `channel.DirectChannelRepository.noteReadIn`: they processed every Commit up to it. Null until
+     * anything of theirs is read in the group once it is recorded, but for an update of the user's
+     * applied before, which takes them to be at the epoch it was built in.
+     *
+     * What holds the user's updates to a couple of epochs ahead of the peer, see
+     * `channel.MAX_EPOCHS_AHEAD_OF_PEER`: the peer goes on sending in the epoch they are in until
+     * they read the next update, and the library keeps only a few epochs past, so a peer left
+     * several updates behind would send what this device can no longer read.
+     */
+    val peerEpoch: Long? = null,
 )

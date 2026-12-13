@@ -17,7 +17,7 @@ import message.DirectMessageHandler
 import message.DirectMessageHandling
 import message.DirectMessageSync
 import message.ResendsBooked
-import mls.ApplicationMessageReading
+import mls.ChannelMessageReading
 import mls.InMemoryMlsStore
 import mls.addMembersTo
 import mls.applyPendingCommitIn
@@ -25,7 +25,7 @@ import mls.encryptApplicationMessage
 import mls.holdsGroup
 import mls.inviteeKeyPackage
 import mls.joinGroupFrom
-import mls.readApplicationMessage
+import mls.readChannelMessage
 import mls.removeMembersFrom
 import mls.updateIn
 import uniffi.lib_duckcount.MlsClient
@@ -954,7 +954,7 @@ class GroupSyncTest {
         assertTrue(offered.isEmpty())
 
         // Its key not spent: it was never read.
-        assertIs<ApplicationMessageReading.Read>(bob.readApplicationMessage(mlsGroupId = group, message = message))
+        assertIs<ChannelMessageReading.Read>(bob.readChannelMessage(mlsGroupId = group, message = message))
     }
 
     /** Storage failing says nothing about the Welcome, which is left waiting rather than declined. */
@@ -1855,8 +1855,8 @@ class GroupSyncTest {
         isGroup = { groupId -> groups.values.any { it.mlsGroupId?.contentEquals(groupId) == true } },
         completeAcceptanceIn = { _, _, _ -> Result.Success(Unit) },
         isKnownPeer = { true },
-        adopt = { _, _, _ -> },
-        noteReadIn = { _, _, _ -> },
+        adopt = { _, _, _, _ -> },
+        noteReadIn = { _, _, _, _ -> },
         claimReply = { _, _ -> false },
         replyIn = { _, _, _ -> },
         handlers = listOf(

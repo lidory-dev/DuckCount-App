@@ -1,0 +1,775 @@
+package channel
+
+import androidx.room.Room
+import authenticationUtils.SessionExpiry
+import androidx.sqlite.driver.NativeSQLiteDriver
+import database.AppDatabase
+import database.data.local.entity.DirectChannelEntity
+import database.data.remote.ChannelCommitAnswer
+import database.data.remote.DirectMessageDto
+import database.data.remote.ListDirectMessagesResponse
+import database.data.remote.MessageLimitScope
+import database.data.remote.SendDirectMessageBody
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.runBlocking
+import message.DirectMessageEnvelope
+import message.DirectMessageHandler
+import message.DirectMessageHandling
+import message.DirectMessageSync
+import message.DirectMessageSyncError
+import message.ResendsBooked
+import mls.ChannelMessageReading
+import mls.InMemoryMlsStore
+import mls.InMemoryPinCopyStore
+import mls.KeyPackageApi
+import mls.MlsIdentityRepository
+import mls.commitEpochOf
+import mls.createGroupWith
+import mls.encryptApplicationMessage
+import mls.inviteeKeyPackage
+import mls.isRejoinCommit
+import mls.joinGroupFrom
+import mls.readChannelMessage
+import mls.rejoinGroupInfoIn
+import mls.rejoinGroupOf
+import mls.rosterOf
+import networking.DuckCountClient
+import networking.UpdateRequirement
+import push.WakeList
+import uniffi.lib_duckcount.MlsClient
+import util.NetworkError
+import util.Result
+import util.nowEpochMilliseconds
+import vault.VaultApi
+import vault.VaultRepository
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+private const val ALICE = "11111111-1111-1111-1111-111111111111"
+private const val BOB = "22222222-2222-2222-2222-222222222222"
+
+private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+/**
+ * What the direct-message syncs of Alice and Bob make of the updates of their own leaves in the
+ * channel they share, see [ChannelLeafRenewal]: each sends one when due, as a direct message the
+ * other's device takes as it reads the channel, and acts on what the server answers.
+ *
+ * Alice built the channel from a key package of Bob's, and Bob joined it from her Welcome, pinning
+ * each other, as a channel between contacts is. Every MLS client is the library itself, each
+ * device's database an in-memory one, recorded and read in by [DirectChannelRepository], and the
+ * server stood in for by [Server], which keeps one Commit for each channel and epoch as the API
+ * does.
+ */
+class ChannelLeafRenewalTest {
+
+    private val alice = MlsClient(userUuid = ALICE, secret = ByteArray(32) { 1 }, store = InMemoryMlsStore())
+    private val bob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 2 }, store = InMemoryMlsStore())
+
+    private val creation = runBlocking { alice.createGroupWith(invitee = bob.inviteeKeyPackage()) }
+
+    private val channel: ByteArray = creation.mlsGroupId
+
+    init {
+        runBlocking {
+            val joined = bob.joinGroupFrom(welcome = creation.welcome, peerUuid = ALICE, pinPeer = true)
+
+            assertContentEquals(channel, joined.mlsGroupId)
+            assertFalse(joined.isFromLastResort)
+        }
+    }
+
+    /** The epoch the channel starts at, once Bob is in it. */
+    private val firstEpoch = runBlocking { alice.rosterOf(mlsGroupId = channel).epoch }
+
+    private val server = Server()
+
+    /** The time on both devices, in milliseconds since the epoch, unless a test moves it. */
+    private var now = 1_800_000_000_000L
+
+    private val databases = mutableListOf<AppDatabase>()
+
+    private val aliceDevice = Device(client = alice, peerUuid = BOB)
+    private val bobDevice = Device(client = bob, peerUuid = ALICE)
+
+    @AfterTest
+    fun closeDatabases() {
+        databases.forEach { it.close() }
+    }
+
+    /** Bob's leaf due: his update goes out, Alice's device takes it, and the two read on in its epoch. */
+    @Test
+    fun `a peer's update is taken and the channel reads on`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+        bobDevice.holdChannel(dueAt = now)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        val update = server.commits().single()
+
+        assertEquals(BOB, update.sender)
+        assertEquals(firstEpoch, commitEpochOf(update.message))
+        assertEquals(firstEpoch + 1, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertTrue(update.uuid in aliceDevice.acknowledged)
+        assertTrue(aliceDevice.offered.isEmpty())
+        assertEquals(firstEpoch + 1, aliceDevice.channel().peerEpoch)
+
+        // Hers is not due yet.
+        assertEquals(1, server.commits().size)
+
+        bobDevice.send(text = "after Bob's update")
+        aliceDevice.send(text = "after Bob's update too")
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        assertEquals(listOf("after Bob's update"), aliceDevice.offered)
+        assertEquals(listOf("after Bob's update too"), bobDevice.offered)
+    }
+
+    /**
+     * Alice's leaf due: her update goes out, the server stores it, and her device applies it, its
+     * next due a period on. Due again and again with Bob silent, her updates take the channel two
+     * epochs past where he was read, and no further until he is read again.
+     */
+    @Test
+    fun `the user's update due is sent and applied once the server stores it`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        val update = server.commits().single()
+
+        assertEquals(ALICE, update.sender)
+        assertEquals(firstEpoch, commitEpochOf(update.message))
+
+        val roster = alice.rosterOf(mlsGroupId = channel)
+
+        assertEquals(firstEpoch + 1, roster.epoch)
+        assertFalse(roster.hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertRenewedAt(aliceDevice.channel(), renewedAt = now)
+        assertEquals(firstEpoch, aliceDevice.channel().peerEpoch)
+
+        // Booked for the next one, due a period on, give or take.
+        val booked = aliceDevice.booked.seconds.last()
+
+        assertTrue(booked in 6.days.inWholeSeconds..8.days.inWholeSeconds, "$booked")
+
+        aliceDevice.dueAt(now)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(2, server.commits().size)
+        assertEquals(firstEpoch + MAX_EPOCHS_AHEAD_OF_PEER, alice.rosterOf(mlsGroupId = channel).epoch)
+
+        // Due once more, but Bob has not been read since he took them.
+        aliceDevice.dueAt(now)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(2, server.commits().size)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertEquals(firstEpoch + 2, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        bobDevice.send(text = "read in the new epoch")
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf("read in the new epoch"), aliceDevice.offered)
+        assertEquals(3, server.commits().size)
+        assertEquals(firstEpoch + 3, alice.rosterOf(mlsGroupId = channel).epoch)
+    }
+
+    /**
+     * Bob's update reaches the server as Alice's is on its way, after she read what waited for her:
+     * hers is refused for its epoch, dropped, and his read, then hers made once more over it.
+     */
+    @Test
+    fun `on 409 the pending update is dropped and the peer's read`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+
+        server.beforeNextCommitFrom[ALICE] = { assertIs<Result.Success<Unit>>(bobDevice.sync()) }
+
+        val pass = aliceDevice.sync()
+
+        assertIs<Result.Success<Unit>>(pass)
+
+        val (bobs, alices) = server.commits()
+
+        assertEquals(BOB, bobs.sender)
+        assertEquals(firstEpoch, commitEpochOf(bobs.message))
+        assertEquals(ALICE, alices.sender)
+        assertEquals(firstEpoch + 1, commitEpochOf(alices.message))
+        assertEquals(listOf(ChannelCommitAnswer.Taken, ChannelCommitAnswer.Stored), server.answersTo(ALICE))
+
+        assertTrue(bobs.uuid in aliceDevice.acknowledged)
+
+        val roster = alice.rosterOf(mlsGroupId = channel)
+
+        assertEquals(firstEpoch + 2, roster.epoch)
+        assertFalse(roster.hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertRenewedAt(aliceDevice.channel(), renewedAt = now)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        assertEquals(firstEpoch + 2, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        aliceDevice.send(text = "in step")
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertEquals(listOf("in step"), bobDevice.offered)
+    }
+
+    /**
+     * Refused for its epoch once more, made over the peer's update, Bob having renewed his leaf again
+     * meanwhile: the channel is left for a day.
+     */
+    @Test
+    fun `an update refused again over the peer's is left for a day`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+
+        server.beforeNextCommitFrom[ALICE] = {
+            assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+            server.beforeNextCommitFrom[ALICE] = {
+                aliceDevice.send(text = "in between")
+                bobDevice.dueAt(now)
+
+                assertIs<Result.Success<Unit>>(bobDevice.sync())
+            }
+        }
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf(ChannelCommitAnswer.Taken, ChannelCommitAnswer.Taken), server.answersTo(ALICE))
+        assertEquals(listOf(BOB, BOB), server.commits().map { it.sender })
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertEquals(now + 1.days.inWholeMilliseconds, aliceDevice.channel().leafRenewalDueAt)
+    }
+
+    /**
+     * The server stores Alice's update and its answer is lost, twice: her device keeps it and reads
+     * nothing of Bob's meanwhile, who took it and sent in the epoch it leads to. Sent again, the
+     * server answers it as stored, and her device applies it and reads Bob's message.
+     */
+    @Test
+    fun `an update whose answer was lost is sent again and applied`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        server.losesAnswersTo = ALICE
+
+        assertEquals(
+            DirectMessageSyncError.Network(NetworkError.REQUEST_TIMEOUT),
+            assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync()).error,
+        )
+
+        val update = server.commits().single()
+
+        assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        val pending = assertNotNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+
+        assertContentEquals(update.message, pending.commitMessage)
+        assertEquals(60L, aliceDevice.booked.seconds.last())
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+        assertEquals(firstEpoch + 1, bob.rosterOf(mlsGroupId = channel).epoch)
+
+        val bobsMessage = bobDevice.send(text = "after Alice's update")
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+
+        // Left where it was, unread: it is of an epoch her device has not reached.
+        assertTrue(aliceDevice.offered.isEmpty())
+        assertFalse(bobsMessage.uuid in aliceDevice.acknowledged)
+        assertTrue(server.waitingFor(ALICE).any { it.uuid == bobsMessage.uuid })
+        assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+        server.losesAnswersTo = null
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        val roster = alice.rosterOf(mlsGroupId = channel)
+
+        assertEquals(firstEpoch + 1, roster.epoch)
+        assertFalse(roster.hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertRenewedAt(aliceDevice.channel(), renewedAt = now)
+        assertEquals(listOf("after Alice's update"), aliceDevice.offered)
+
+        // Stored once, however many times it was sent.
+        assertEquals(1, server.commits().size)
+        assertEquals(3, server.answersTo(ALICE).size)
+    }
+
+    /**
+     * Alice built the channel and Bob has not been read in it: the Welcome still rides along, and her
+     * leaf, due, waits. Once his first message is read, it goes in the same pass.
+     */
+    @Test
+    fun `nothing is sent before the peer is seen`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now, pendingWelcome = creation.welcome)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertTrue(server.commits().isEmpty())
+        assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+
+        bobDevice.send(text = "joined")
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf("joined"), aliceDevice.offered)
+        assertNull(aliceDevice.channel().pendingWelcome)
+        assertEquals(ALICE, server.commits().single().sender)
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+    }
+
+    /**
+     * Bob, back after a log-out, builds a new channel from Alice's last-resort key package, his
+     * Welcome riding on his first message: her device joins it, and renews her leaf there in the
+     * same pass, the key package's secret outliving the join.
+     */
+    @Test
+    fun `a channel joined from a last-resort key package is renewed in the pass that joins it`() =
+        runBlocking<Unit> {
+            // The device records the join on its own clock.
+            now = nowEpochMilliseconds() + 1.minutes.inWholeMilliseconds
+
+            aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+            val rebuilt = rebuildForAlice(isLastResort = true)
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(listOf("rebuilt"), aliceDevice.offered)
+            assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+            assertContentEquals(channel, aliceDevice.channel().previousMlsGroupId)
+
+            val update = server.commits().single()
+
+            assertEquals(ALICE, update.sender)
+            assertContentEquals(rebuilt, update.mlsGroupId)
+            assertEquals(bob.rosterOf(mlsGroupId = rebuilt).epoch + 1, alice.rosterOf(mlsGroupId = rebuilt).epoch)
+            assertRenewedAt(aliceDevice.channel(), renewedAt = now)
+
+            // The channel it replaced is left as it was.
+            assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        }
+
+    /** The same from a one-time key package: Alice's leaf there is due a period on. */
+    @Test
+    fun `a channel joined from a one-time key package is renewed a period on`() = runBlocking<Unit> {
+        now = nowEpochMilliseconds() + 1.minutes.inWholeMilliseconds
+
+        aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        val rebuilt = rebuildForAlice(isLastResort = false)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf("rebuilt"), aliceDevice.offered)
+        assertContentEquals(rebuilt, aliceDevice.channel().mlsGroupId)
+        assertTrue(server.commits().isEmpty())
+
+        // A period on from the join, on the device's clock, a moment before the test's.
+        val dueAt = assertNotNull(aliceDevice.channel().leafRenewalDueAt)
+
+        val earliest = now + 6.days.inWholeMilliseconds - 2.minutes.inWholeMilliseconds
+
+        assertTrue(dueAt in earliest..now + 8.days.inWholeMilliseconds, "$dueAt")
+    }
+
+    /**
+     * Has Bob build a new channel with Alice from a key package of hers, her last-resort one when
+     * [isLastResort], and send her a first message there with his Welcome, and returns its id.
+     */
+    private suspend fun rebuildForAlice(isLastResort: Boolean): ByteArray {
+        val rebuilt = bob.createGroupWith(invitee = alice.inviteeKeyPackage(isLastResort = isLastResort))
+        val hello = bob.encryptApplicationMessage(
+            mlsGroupId = rebuilt.mlsGroupId,
+            payload = "rebuilt".encodeToByteArray(),
+        )
+
+        server.deliver(BOB, ALICE, rebuilt.mlsGroupId, hello, welcome = rebuilt.welcome)
+
+        return rebuilt.mlsGroupId
+    }
+
+    /**
+     * Over what Alice may send everybody: her update is dropped, nothing having been stored, and due
+     * again once the limit lifts, which the sync is booked for.
+     */
+    @Test
+    fun `an update refused for the limit is made again once it lifts`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        server.rateLimited = ChannelCommitAnswer.RateLimited(retryAfterSeconds = 30, scope = MessageLimitScope.SENDER)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertTrue(server.commits().isEmpty())
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertEquals(now + 30.seconds.inWholeMilliseconds, aliceDevice.channel().leafRenewalDueAt)
+        assertTrue(30L in aliceDevice.booked.seconds)
+
+        server.rateLimited = null
+        now += 31.seconds.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(ALICE, server.commits().single().sender)
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+    }
+
+    /** A channel held before renewals were kept track of is given a moment within a period, and nothing goes yet. */
+    @Test
+    fun `a channel held before is given its first renewal within a period`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = null)
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        val dueAt = assertNotNull(aliceDevice.channel().leafRenewalDueAt)
+
+        assertTrue(dueAt in now..now + 7.days.inWholeMilliseconds, "$dueAt")
+        assertTrue(server.commits().isEmpty())
+    }
+
+    /**
+     * Alice's proposal to leave reaches Bob as a channel's message, and is refused, as before:
+     * acknowledged, offered to nobody, and the channel left in its epoch, where what Alice sent
+     * before it still reads.
+     */
+    @Test
+    fun `a proposal in a channel is unreadable as before`() = runBlocking<Unit> {
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        val before = alice.encryptApplicationMessage(mlsGroupId = channel, payload = "before".encodeToByteArray())
+        val proposal = alice.loadGroup(mlsGroupId = channel).use { it.proposeSelfRemove() }
+
+        assertEquals(ChannelMessageReading.Unreadable, bob.readChannelMessage(mlsGroupId = channel, message = proposal))
+
+        val refused = server.deliver(ALICE, BOB, channel, proposal)
+        server.deliver(ALICE, BOB, channel, before)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        assertTrue(refused.uuid in bobDevice.acknowledged)
+        assertEquals(listOf("before"), bobDevice.offered)
+        assertEquals(firstEpoch, bob.rosterOf(mlsGroupId = channel).epoch)
+        assertTrue(server.waitingFor(BOB).isEmpty())
+    }
+
+    /**
+     * Alice, back after a log-out, resyncs her leaf from outside a group Bob reads as a channel: the
+     * Commit is refused, as before, and Bob's device stays where it was.
+     */
+    @Test
+    fun `a resync in a channel is unreadable as before`() = runBlocking<Unit> {
+        val shared = alice.createGroup(
+            groupUuid = GROUP,
+            invitees = listOf(bob.inviteeKeyPackage()),
+            welcomePayload = null,
+        )
+        val bobGroup = bob.joinGroup(
+            welcome = shared.welcome,
+            expectedGroupUuid = GROUP,
+            expectedMembers = listOf(ALICE),
+            pinMembers = false,
+        ).mlsGroupId
+        val exported = bob.rejoinGroupInfoIn(mlsGroupId = bobGroup)
+
+        val aliceBack = MlsClient.restore(
+            userUuid = ALICE,
+            secret = ByteArray(32) { 9 },
+            store = InMemoryMlsStore(),
+            signaturePrivateKey = alice.signaturePrivateKey(),
+            signaturePublicKey = alice.signaturePublicKey(),
+        )
+        aliceBack.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+        val resync = aliceBack.rejoinGroupOf(
+            groupInfo = exported.groupInfo,
+            groupUuid = GROUP,
+            expectedEpoch = exported.epoch,
+            minEpoch = 0,
+            expectedMembers = listOf(BOB),
+            removedMembers = emptyList(),
+            vouchedMembers = emptyMap(),
+        ).commit
+
+        assertTrue(isRejoinCommit(message = resync))
+        assertEquals(ChannelMessageReading.Unreadable, bob.readChannelMessage(mlsGroupId = bobGroup, message = resync))
+
+        val delivered = server.deliver(ALICE, BOB, bobGroup, resync)
+
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        assertTrue(delivered.uuid in bobDevice.acknowledged)
+        assertTrue(bobDevice.offered.isEmpty())
+        assertEquals(exported.epoch, bob.rosterOf(mlsGroupId = bobGroup).epoch)
+    }
+
+    /** Asserts that the user's leaf in [channel] was renewed at [renewedAt]: due a period on, give or take. */
+    private fun assertRenewedAt(channel: DirectChannelEntity, renewedAt: Long) {
+        val dueAt = assertNotNull(channel.leafRenewalDueAt)
+
+        assertTrue(dueAt in renewedAt + 6.days.inWholeMilliseconds..renewedAt + 8.days.inWholeMilliseconds, "$dueAt")
+    }
+
+    /** A message the server stored, as it was posted. */
+    private class Stored(val uuid: String, val sender: String, val mlsGroupId: ByteArray, val message: ByteArray)
+
+    /**
+     * The server: one inbox per user, and one Commit per channel and epoch, read from the Commit's
+     * cleartext header, as `POST /messages` keeps them.
+     */
+    private inner class Server {
+        private var nextUuid = 0
+        private val inboxes = mutableMapOf<String, MutableList<DirectMessageDto>>()
+        private val stored = mutableListOf<Stored>()
+        private val answers = mutableMapOf<String, MutableList<ChannelCommitAnswer>>()
+
+        /** Run once, ahead of the next Commit from the user it is keyed by, before it is looked at. */
+        val beforeNextCommitFrom = mutableMapOf<String, suspend () -> Unit>()
+
+        /** The user whose Commits' answers are lost after the server acted on them, if any. */
+        var losesAnswersTo: String? = null
+
+        /** The refusal every Commit gets, before anything is stored, while set. */
+        var rateLimited: ChannelCommitAnswer.RateLimited? = null
+
+        /** Every channel Commit stored, in order. */
+        fun commits(): List<Stored> = stored.filter { isChannelCommit(it.message) }
+
+        /** What the server answered every Commit from [sender], lost or not. */
+        fun answersTo(sender: String): List<ChannelCommitAnswer> = answers[sender].orEmpty()
+
+        fun waitingFor(userUuid: String): List<DirectMessageDto> = inboxes[userUuid].orEmpty().toList()
+
+        fun acknowledge(userUuid: String, messageUuids: List<String>) {
+            inboxes[userUuid]?.removeAll { it.uuid in messageUuids }
+        }
+
+        /** `POST /messages` from [sender]. */
+        suspend fun post(sender: String, body: SendDirectMessageBody): ChannelCommitAnswer {
+            val envelope = assertNotNull(DirectMessageEnvelope.parse(ciphertext = body.ciphertext))
+
+            if (!isChannelCommit(envelope.message)) {
+                deliver(sender, body.recipientUserUuid, envelope.mlsGroupId, envelope.message)
+
+                return ChannelCommitAnswer.Stored
+            }
+
+            beforeNextCommitFrom.remove(sender)?.invoke()
+
+            val answer = commit(sender = sender, recipient = body.recipientUserUuid, envelope = envelope)
+
+            answers.getOrPut(sender) { mutableListOf() } += answer
+
+            return if (sender == losesAnswersTo) ChannelCommitAnswer.Failed(NetworkError.REQUEST_TIMEOUT) else answer
+        }
+
+        /**
+         * Stores [message] for [recipient] as [sender]'s, in [mlsGroupId], with [welcome] riding
+         * along, as any message is.
+         */
+        fun deliver(
+            sender: String,
+            recipient: String,
+            mlsGroupId: ByteArray,
+            message: ByteArray,
+            welcome: ByteArray? = null,
+        ): Stored {
+            val uuid = "m${nextUuid++}"
+
+            inboxes.getOrPut(recipient) { mutableListOf() } += DirectMessageDto(
+                uuid = uuid,
+                senderUserUuid = sender,
+                ciphertext = DirectMessageEnvelope(mlsGroupId = mlsGroupId, message = message, welcome = welcome)
+                    .serialize(),
+                createdAt = "2027-01-15T08:00:00.000Z",
+            )
+
+            return Stored(uuid = uuid, sender = sender, mlsGroupId = mlsGroupId, message = message)
+                .also { stored += it }
+        }
+
+        private fun commit(sender: String, recipient: String, envelope: DirectMessageEnvelope): ChannelCommitAnswer {
+            rateLimited?.let { return it }
+
+            val epoch = checkNotNull(commitEpochOf(envelope.message))
+            val claimed = stored.filter {
+                isChannelCommit(it.message) && it.mlsGroupId.contentEquals(envelope.mlsGroupId)
+            }
+
+            claimed.firstOrNull { commitEpochOf(it.message) == epoch }?.let { recorded ->
+                val isResend = recorded.sender == sender && recorded.message.contentEquals(envelope.message)
+
+                return if (isResend) ChannelCommitAnswer.Stored else ChannelCommitAnswer.Taken
+            }
+
+            if (claimed.any { checkNotNull(commitEpochOf(it.message)) > epoch }) return ChannelCommitAnswer.Taken
+
+            deliver(sender, recipient, envelope.mlsGroupId, envelope.message)
+
+            return ChannelCommitAnswer.Stored
+        }
+    }
+
+    /** One user's device: their MLS client, an in-memory database, and the sync of their direct messages. */
+    private inner class Device(val client: MlsClient, val peerUuid: String) {
+        val userUuid = client.userUuid()
+
+        val database: AppDatabase = Room.inMemoryDatabaseBuilder<AppDatabase>()
+            .setDriver(NativeSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .build()
+            .also { databases += it }
+
+        val acknowledged = mutableListOf<String>()
+        val offered = mutableListOf<String>()
+        val booked = ResendsBooked()
+
+        private val httpClient = DuckCountClient(
+            sessionExpiry = SessionExpiry(),
+            localDataDao = database.localDataDao,
+            sessionLeftovers = emptyList(),
+            updateRequirement = UpdateRequirement(),
+        )
+
+        /** What records the channel and what is read in it, as on a device. Nothing here builds one. */
+        private val channels = DirectChannelRepository(
+            directChannelDao = database.directChannelDao,
+            contactDao = database.contactDao,
+            identityConflictDao = database.identityConflictDao,
+            keyPackageApi = KeyPackageApi(client = httpClient),
+            mlsIdentityRepository = MlsIdentityRepository(
+                mlsStore = InMemoryMlsStore(),
+                vaultRepository = VaultRepository(vaultApi = VaultApi(client = httpClient)),
+                identityConflictDao = database.identityConflictDao,
+                wakeList = WakeList(
+                    contactDao = database.contactDao,
+                    contactRequestDao = database.contactRequestDao,
+                    groupMemberDao = database.groupMemberDao,
+                    blockedUserDao = database.blockedUserDao,
+                    store = null,
+                ),
+                pinCopyStore = InMemoryPinCopyStore(),
+            ),
+        )
+
+        private val renewal = ChannelLeafRenewal(
+            directChannelDao = database.directChannelDao,
+            client = { Result.Success(client) },
+            isBlocked = { false },
+            sendUpdate = { recipientUserUuid, mlsGroupId, commit ->
+                server.post(
+                    sender = userUuid,
+                    body = SendDirectMessageBody(
+                        recipientUserUuid = recipientUserUuid,
+                        ciphertext = DirectMessageEnvelope(mlsGroupId = mlsGroupId, message = commit).serialize(),
+                    ),
+                )
+            },
+            resendScheduler = booked,
+            now = { now },
+        )
+
+        private val handler = object : DirectMessageHandler {
+            override suspend fun handle(
+                senderUserUuid: String,
+                mlsGroupId: ByteArray,
+                payload: ByteArray,
+            ): DirectMessageHandling {
+                offered += payload.decodeToString()
+
+                return DirectMessageHandling.HANDLED
+            }
+        }
+
+        private val directMessageSync = DirectMessageSync(
+            restoreContacts = { Result.Success(Unit) },
+            listMessages = { Result.Success(ListDirectMessagesResponse(messages = server.waitingFor(userUuid))) },
+            acknowledge = { body ->
+                acknowledged += body.messageUuids
+                server.acknowledge(userUuid = userUuid, messageUuids = body.messageUuids)
+                Result.Success(Unit)
+            },
+            client = { Result.Success(client) },
+            isBlocked = { false },
+            isGroup = { false },
+            completeAcceptanceIn = { _, _, _ -> Result.Success(Unit) },
+            isKnownPeer = { true },
+            adopt = channels::adopt,
+            noteReadIn = channels::noteReadIn,
+            claimReply = { _, _ -> false },
+            replyIn = { _, _, _ -> },
+            handlers = listOf(handler),
+            resendUpdates = renewal::resendPending,
+            renewLeaves = renewal::renewDue,
+        )
+
+        suspend fun sync() = directMessageSync.sync()
+
+        /** Records the channel to [peerUuid] in the shared group, due at [dueAt]. */
+        suspend fun holdChannel(dueAt: Long?, pendingWelcome: ByteArray? = null) {
+            database.directChannelDao.upsert(
+                DirectChannelEntity(
+                    peerUuid = peerUuid,
+                    mlsGroupId = channel,
+                    previousMlsGroupId = null,
+                    olderMlsGroupId = null,
+                    pendingWelcome = pendingWelcome,
+                    pendingWelcomeSince = pendingWelcome?.let { now },
+                    replyBudgetFullAt = null,
+                    leafRenewalDueAt = dueAt,
+                ),
+            )
+        }
+
+        suspend fun dueAt(dueAt: Long) {
+            database.directChannelDao.setLeafRenewalDueAt(peerUuid = peerUuid, mlsGroupId = channel, dueAt = dueAt)
+        }
+
+        suspend fun channel(): DirectChannelEntity = assertNotNull(database.directChannelDao.get(peerUuid = peerUuid))
+
+        /** Sends [text] to the peer in the channel, as any direct message goes. */
+        suspend fun send(text: String): Stored {
+            val message = client.encryptApplicationMessage(mlsGroupId = channel, payload = text.encodeToByteArray())
+
+            return server.deliver(userUuid, peerUuid, channel, message)
+        }
+    }
+}
+
+/** Whether [message] is a Commit the server keeps one of for each channel and epoch: a member's, never a resync. */
+private fun isChannelCommit(message: ByteArray): Boolean = commitEpochOf(message) != null && !isRejoinCommit(message)

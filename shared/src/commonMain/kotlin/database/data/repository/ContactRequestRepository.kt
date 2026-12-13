@@ -32,14 +32,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import mls.ApplicationMessageReading
+import mls.ChannelMessageReading
 import mls.MlsIdentityRepository
 import mls.deleteGroupQuietly
 import mls.encryptApplicationMessage
 import mls.isRetryable
 import mls.joinGroupFrom
 import mls.pinPeerIn
-import mls.readApplicationMessage
+import mls.readChannelMessage
 import mls.verifyPeerIn
 import profile.ProfileError
 import profile.ProfileRepository
@@ -345,7 +345,12 @@ class ContactRequestRepository(
         // Open, since it just read the card.
         val client = (mlsIdentityRepository.client() as? Result.Success)?.data ?: return
 
-        directChannelRepository.adopt(client = client, peerUuid = senderUserUuid, mlsGroupId = mlsGroupId)
+        directChannelRepository.adopt(
+            client = client,
+            peerUuid = senderUserUuid,
+            mlsGroupId = mlsGroupId,
+            isFromLastResort = false,
+        )
     }
 
     /**
@@ -524,9 +529,9 @@ class ContactRequestRepository(
     ): Opening = withContext(NonCancellable) {
         // The join refuses any group but one holding exactly the user and the sender the
         // server authenticated, and nothing read in it can change that, see
-        // [readApplicationMessage], so every message read in it, the card included, is theirs.
+        // [readChannelMessage], so every message read in it, the card included, is theirs.
         // It pins nobody: that waits for the server to take the user's acceptance.
-        val mlsGroupId = try {
+        val joined = try {
             client.joinGroupFrom(
                 welcome = envelope.welcome,
                 peerUuid = request.senderUserUuid,
@@ -536,11 +541,13 @@ class ContactRequestRepository(
             return@withContext if (exception.isRetryable()) Opening.RETRY else Opening.UNREADABLE
         }
 
+        val mlsGroupId = joined.mlsGroupId
+
         // A group is only ever joined once, so from here on a request that cannot be read
         // now never will be, whatever the reason.
-        val reading = client.readApplicationMessage(mlsGroupId = mlsGroupId, message = envelope.message)
+        val reading = client.readChannelMessage(mlsGroupId = mlsGroupId, message = envelope.message)
 
-        val card = (reading as? ApplicationMessageReading.Read)
+        val card = (reading as? ChannelMessageReading.Read)
             ?.let { ContactCard.parse(plaintext = it.payload) }
 
         if (card == null) {
@@ -553,6 +560,7 @@ class ContactRequestRepository(
             uuid = request.uuid,
             mlsGroupId = mlsGroupId,
             profileEncryptionKey = card.profileEncryptionKey,
+            isFromLastResort = joined.isFromLastResort,
         )
 
         Opening.OPENED
@@ -799,6 +807,7 @@ class ContactRequestRepository(
                 client = client,
                 peerUuid = request.senderUserUuid,
                 mlsGroupId = request.mlsGroupId,
+                isFromLastResort = request.isFromLastResort,
             )
 
             contactRequestDao.delete(uuids = listOf(request.uuid))

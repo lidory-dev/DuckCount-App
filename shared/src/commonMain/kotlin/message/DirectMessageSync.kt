@@ -1,6 +1,8 @@
 package message
 
 import channel.ChannelJoined
+import channel.ChannelLeafRenewal
+import channel.ChannelUpdatePass
 import channel.DirectChannelRepository
 import channel.Reply
 import contact.ContactSyncError
@@ -21,12 +23,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import mls.ApplicationMessageReading
+import mls.ChannelMessageReading
 import mls.MlsIdentityError
 import mls.MlsIdentityRepository
 import mls.isRetryable
 import mls.joinGroupFrom
-import mls.readApplicationMessage
+import mls.readChannelMessage
 import uniffi.lib_duckcount.MlsClient
 import uniffi.lidory_crypto_core.MlsException
 import util.EmptyResult
@@ -64,14 +66,24 @@ import util.Result
  * to saving it: the library holds the group from the join, and the database names it only once
  * it is saved.
  *
+ * A channel changes epochs, each member renewing their own leaf in it, see [ChannelLeafRenewal]:
+ * a peer's update is read as the rest is, and the user's own are made here too, once what their
+ * peers sent is read, so as never to build one in an epoch a peer left. An update of the user's the
+ * server was not heard to store is sent again first, and nothing its peer sent is read until the
+ * server says, see [ChannelUpdatePass.held]: once they took it, they send in an epoch this device
+ * has not reached. One the server refused for its epoch, the peer's update having taken it first,
+ * has what the peer sent since read, and is made once more over it.
+ *
  * [restoreContacts] is [ContactRepository.restore], [listMessages] and [acknowledge] are
  * [DirectMessageApi.getDirectMessages] and [DirectMessageApi.acknowledgeDirectMessages],
  * [client] is [MlsIdentityRepository.client], [isBlocked] is [IdentityConflictDao.isBlocked] or
  * [BlockedUserDao.isBlocked],
  * [isGroup] is [GroupDao.hasMlsGroup], [completeAcceptanceIn] is
  * [ContactRequestRepository.completeAcceptanceIn], [isKnownPeer], [adopt], [noteReadIn] and
- * [claimReply] are those of [DirectChannelRepository], and [replyIn] is
- * [DirectMessageSender.replyIn], or what a test stands in for any of them.
+ * [claimReply] are those of [DirectChannelRepository], [replyIn] is
+ * [DirectMessageSender.replyIn], and [resendUpdates] and [renewLeaves] are
+ * [ChannelLeafRenewal.resendPending] and [ChannelLeafRenewal.renewDue], or what a test stands in
+ * for any of them.
  */
 class DirectMessageSync internal constructor(
     private val restoreContacts: suspend () -> EmptyResult<ContactSyncError>,
@@ -86,11 +98,21 @@ class DirectMessageSync internal constructor(
         mlsGroupId: ByteArray,
     ) -> EmptyResult<ContactSyncError>,
     private val isKnownPeer: suspend (peerUuid: String) -> Boolean,
-    private val adopt: suspend (client: MlsClient, peerUuid: String, mlsGroupId: ByteArray) -> Unit,
-    private val noteReadIn: suspend (client: MlsClient, peerUuid: String, mlsGroupId: ByteArray) -> Unit,
+    private val adopt: suspend (
+        client: MlsClient,
+        peerUuid: String,
+        mlsGroupId: ByteArray,
+        isFromLastResort: Boolean,
+    ) -> Unit,
+    private val noteReadIn: suspend (client: MlsClient, peerUuid: String, mlsGroupId: ByteArray, epoch: Long) -> Unit,
     private val claimReply: suspend (peerUuid: String, reply: Reply) -> Boolean,
     private val replyIn: suspend (recipientUserUuid: String, mlsGroupId: ByteArray, payload: ByteArray) -> Unit,
     private val handlers: List<DirectMessageHandler>,
+    private val resendUpdates: suspend () -> ChannelUpdatePass = { ChannelUpdatePass() },
+    private val renewLeaves: suspend (
+        skipped: Set<String>,
+        retrying: Set<String>?,
+    ) -> ChannelUpdatePass = { _, _ -> ChannelUpdatePass() },
 ) {
     internal constructor(
         directMessageApi: DirectMessageApi,
@@ -103,6 +125,7 @@ class DirectMessageSync internal constructor(
         blockedUserDao: BlockedUserDao,
         groupDao: GroupDao,
         handlers: List<DirectMessageHandler>,
+        channelLeafRenewal: ChannelLeafRenewal,
     ) : this(
         restoreContacts = contactRepository::restore,
         listMessages = directMessageApi::getDirectMessages,
@@ -123,6 +146,8 @@ class DirectMessageSync internal constructor(
             )
         },
         handlers = handlers,
+        resendUpdates = channelLeafRenewal::resendPending,
+        renewLeaves = channelLeafRenewal::renewDue,
     )
 
     /**
@@ -152,17 +177,50 @@ class DirectMessageSync internal constructor(
 
         if (restored is Result.Error) return Result.Error(DirectMessageSyncError.Contacts(restored.error))
 
+        val resent = resendUpdates()
+
+        val taken = takeIn(held = resent.held)
+        var failure = resent.failure ?: taken.failure
+
+        // Nothing is renewed in a channel whose peer's messages could not all be read: the update
+        // would be built in an epoch they may have left.
+        if (!taken.isRead) return Result.Error(checkNotNull(failure))
+
+        val renewed = renewLeaves(resent.held + taken.deferred, null)
+
+        failure = failure ?: renewed.failure
+
+        if (renewed.outdated.isNotEmpty()) {
+            val held = resent.held + renewed.held + taken.deferred
+            val retaken = takeIn(held = held)
+
+            failure = failure ?: retaken.failure
+
+            if (retaken.isRead) {
+                failure = failure ?: renewLeaves(held + retaken.deferred, renewed.outdated).failure
+            }
+        }
+
+        return failure?.let { Result.Error(it) } ?: Result.Success(Unit)
+    }
+
+    /**
+     * Reads every message waiting for the user but those of [held], whose channel has an update of
+     * the user's pending, see [ChannelUpdatePass.held], and acknowledges what was settled, see
+     * [TakeIn].
+     */
+    private suspend fun takeIn(held: Set<String>): TakeIn {
         val messages = when (val list = listMessages()) {
             is Result.Success -> list.data.messages
-            is Result.Error -> return Result.Error(DirectMessageSyncError.Network(list.error))
+            is Result.Error -> return TakeIn.stopped(failure = DirectMessageSyncError.Network(list.error))
         }
 
         // Most calls find nothing, and opening the MLS client is not free.
-        if (messages.isEmpty()) return Result.Success(Unit)
+        if (messages.isEmpty()) return TakeIn(deferred = emptySet(), failure = null, isRead = true)
 
         val client = when (val opened = client()) {
             is Result.Success -> opened.data
-            is Result.Error -> return Result.Error(DirectMessageSyncError.Identity(opened.error))
+            is Result.Error -> return TakeIn.stopped(failure = DirectMessageSyncError.Identity(opened.error))
         }
 
         val settled = mutableListOf<String>()
@@ -178,7 +236,7 @@ class DirectMessageSync internal constructor(
 
         try {
             messages.forEach { message ->
-                if (message.senderUserUuid in deferredSenders) return@forEach
+                if (message.senderUserUuid in deferredSenders || message.senderUserUuid in held) return@forEach
 
                 // A pass stops between messages, never inside one. Reading a message spends its
                 // key, so one cancelled after its read and before what it said was stored could
@@ -227,16 +285,21 @@ class DirectMessageSync internal constructor(
             val acknowledgement = acknowledge(AcknowledgeDirectMessagesBody(messageUuids = batch))
 
             if (acknowledgement is Result.Error) {
-                return Result.Error(DirectMessageSyncError.Network(acknowledgement.error))
+                return TakeIn(
+                    deferred = deferredSenders,
+                    failure = DirectMessageSyncError.Network(acknowledgement.error),
+                    isRead = false,
+                )
             }
         }
 
-        return failure?.let { Result.Error(it) } ?: Result.Success(Unit)
+        return TakeIn(deferred = deferredSenders, failure = failure, isRead = true)
     }
 
     /**
      * Decrypts one message and offers it around, joining the group it came in when the
-     * sender had to build a new one.
+     * sender had to build a new one. The peer's update of their own leaf is taken as it is read,
+     * and offered to nobody, see [ChannelMessageReading.Update].
      *
      * [Delivery.Settled] covers a message acted on, one no handler wanted and one that can
      * never be read: none is worth keeping, so all are acknowledged. So is one from a blocked
@@ -279,13 +342,13 @@ class DirectMessageSync internal constructor(
             if (isGroup(envelope.mlsGroupId)) {
                 null
             } else {
-                client.readApplicationMessage(mlsGroupId = envelope.mlsGroupId, message = envelope.message)
+                client.readChannelMessage(mlsGroupId = envelope.mlsGroupId, message = envelope.message)
             }
         } ?: return Delivery.Settled
 
         var mlsGroupId = envelope.mlsGroupId
 
-        if (reading is ApplicationMessageReading.Unreadable && envelope.welcome != null) {
+        if (reading is ChannelMessageReading.Unreadable && envelope.welcome != null) {
             val joined = try {
                 join(client = client, message = message, welcome = envelope.welcome, joinedGroups = joinedGroups)
             } catch (exception: MlsException) {
@@ -301,18 +364,29 @@ class DirectMessageSync internal constructor(
 
             mlsGroupId = joined
 
-            reading = client.readApplicationMessage(
+            reading = client.readChannelMessage(
                 mlsGroupId = joined,
                 message = envelope.message,
             )
         }
 
         return when (reading) {
-            ApplicationMessageReading.Retry -> Delivery.Retry(error = DirectMessageSyncError.Storage)
+            ChannelMessageReading.Retry -> Delivery.Retry(error = DirectMessageSyncError.Storage)
 
-            ApplicationMessageReading.Unreadable -> Delivery.Settled
+            ChannelMessageReading.Unreadable -> Delivery.Settled
 
-            is ApplicationMessageReading.Read -> {
+            // Taken as it was read: the channel holds the same two members, and the update is all
+            // it carries. It shows the peer in the group as anything they send there does, unless
+            // the server named somebody else, or the peer is nobody this device chose to trust.
+            is ChannelMessageReading.Update -> {
+                if (reading.committerUserUuid == message.senderUserUuid && reading.isCommitterPinned) {
+                    noteReadIn(client, reading.committerUserUuid, mlsGroupId, reading.epoch)
+                }
+
+                Delivery.Settled
+            }
+
+            is ChannelMessageReading.Read -> {
                 // The server says who sent it and MLS proves it. A server that named
                 // somebody else was either mistaken or trying something, and either way
                 // there is nothing here worth acting on.
@@ -329,7 +403,7 @@ class DirectMessageSync internal constructor(
                 // Pinned is still not a contact: whoever the user sent a request to is pinned
                 // before they answer it. So the channel and each handler go by what the sender
                 // is to the user, see [DirectChannelRepository.noteReadIn].
-                noteReadIn(client, reading.senderUserUuid, mlsGroupId)
+                noteReadIn(client, reading.senderUserUuid, mlsGroupId, reading.epoch)
 
                 offer(reading = reading, mlsGroupId = mlsGroupId)
 
@@ -352,7 +426,9 @@ class DirectMessageSync internal constructor(
      * to record as their channel before anything has been read in it.
      *
      * The group is taken from what the join returned, never from what the envelope claimed:
-     * the envelope's is a field the sender wrote and nothing authenticates.
+     * the envelope's is a field the sender wrote and nothing authenticates. So is whether the
+     * Welcome was sealed to the user's last-resort key package, which has the user's leaf in it
+     * renewed at once, see [ChannelLeafRenewal].
      */
     private suspend fun join(
         client: MlsClient,
@@ -368,13 +444,13 @@ class DirectMessageSync internal constructor(
             pinPeer = true,
         )
 
-        adopt(client, message.senderUserUuid, joined)
+        adopt(client, message.senderUserUuid, joined.mlsGroupId, joined.isFromLastResort)
 
         // Told once the pass is over, in the newest group joined: messages come oldest first,
         // and a peer who rebuilt while this device was away holds the last one.
-        joinedGroups[message.senderUserUuid] = joined
+        joinedGroups[message.senderUserUuid] = joined.mlsGroupId
 
-        return joined
+        return joined.mlsGroupId
     }
 
     /**
@@ -385,7 +461,7 @@ class DirectMessageSync internal constructor(
      * either way: this device will not understand it any better next time.
      */
     private suspend fun offer(
-        reading: ApplicationMessageReading.Read,
+        reading: ChannelMessageReading.Read,
         mlsGroupId: ByteArray,
     ) {
         handlers.forEach { handler ->
@@ -397,6 +473,20 @@ class DirectMessageSync internal constructor(
 
             if (handling == DirectMessageHandling.HANDLED) return
         }
+    }
+}
+
+/**
+ * What reading the messages waiting for the user came to, see [DirectMessageSync]: the senders whose
+ * messages wait for the next pass, [deferred], the first thing that kept it from reading them all,
+ * [failure], and whether every message was read or left for a reason of its own, and acknowledged,
+ * [isRead]: not when the server could not list them, nor take the acknowledgement, nor when the
+ * user's MLS client could not be opened.
+ */
+private class TakeIn(val deferred: Set<String>, val failure: DirectMessageSyncError?, val isRead: Boolean) {
+    companion object {
+        /** Nothing read, for [failure]. */
+        fun stopped(failure: DirectMessageSyncError) = TakeIn(deferred = emptySet(), failure = failure, isRead = false)
     }
 }
 
