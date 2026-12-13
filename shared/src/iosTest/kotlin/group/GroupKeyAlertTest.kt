@@ -18,6 +18,7 @@ import mls.addMembersTo
 import mls.applyPendingCommitIn
 import mls.commitEpochOf
 import mls.encryptApplicationMessage
+import mls.holdsGroup
 import mls.inviteeKeyPackage
 import mls.rosterOf
 import uniffi.lib_duckcount.MlsClient
@@ -398,6 +399,80 @@ class GroupKeyAlertTest {
 
             assertNull(aliceDevice.sync().failure)
             assertContentEquals(aliceDevice.group().groupKey, carolDevice.group().groupKey)
+        }
+
+    /**
+     * Alice's confirmation of Bob's key stops once the group's MLS state is deleted, before the group
+     * is forgotten: confirming again, its key read as one she trusts already, has the group rejoined.
+     */
+    @Test
+    fun `a confirmation cut short once the group's state was deleted is finished`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+        carolDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        aliceDevice.stopsAsGroupIsForgotten = true
+
+        assertEquals(Result.Error(KeyAlertError.DeviceLocked), aliceDevice.confirm(safetyNumber = found.safetyNumber))
+
+        val heldGroup = assertNotNull(aliceDevice.group().mlsGroupId)
+
+        assertFalse(alice.holdsGroup(mlsGroupId = heldGroup))
+        assertNotNull(aliceDevice.alerts[GROUP])
+
+        assertEquals(KeyToVerify.Trusted(memberUuid = BOB), aliceDevice.keyToVerify())
+        assertEquals(Result.Success(Unit), aliceDevice.confirm(safetyNumber = found.safetyNumber))
+
+        assertTrue(aliceDevice.alerts.isEmpty())
+        assertNull(aliceDevice.group().mlsGroupId)
+        assertTrue(ALICE in server.requests)
+
+        carolDevice.sync()
+        assertNull(aliceDevice.sync().failure)
+        assertEquals(3L, aliceDevice.group().keyGeneration)
+    }
+
+    /**
+     * Carol's device, which took the update Alice's removal of Bob reverted, stops once it deleted
+     * the group's MLS state, before it forgot the branch: the next pass forgets it, the replacement
+     * still waiting, and rejoins the group.
+     */
+    @Test
+    fun `a replaced branch whose state was deleted and not forgotten is forgotten by the next pass`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            bobDevice.renew()
+            aliceDevice.sync()
+            carolDevice.sync()
+
+            assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+            carolDevice.stopsAsBranchIsForgotten = true
+
+            assertEquals(GroupSyncError.DeviceLocked, carolDevice.sync().failure)
+
+            val heldGroup = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertFalse(carol.holdsGroup(mlsGroupId = heldGroup))
+            assertEquals(2L, carolDevice.group().keyGeneration)
+
+            assertNull(carolDevice.sync().failure)
+            assertNull(carolDevice.group().mlsGroupId)
+            assertEquals(FIRST_KEY_GENERATION, carolDevice.group().keyGeneration)
+            assertTrue(carolDevice.keys.keys.all { it <= FIRST_KEY_GENERATION })
+            assertTrue(CAROL in server.requests)
+
+            assertNull(aliceDevice.sync().failure)
+            assertNull(carolDevice.sync().failure)
+
+            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(setOf(ALICE, CAROL), carol.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
         }
 
     /** A Commit this device took, handed back as its acknowledgement was lost, is no replacement. */
@@ -854,6 +929,14 @@ class GroupKeyAlertTest {
         /** Whether the device locks, once, as a key-change alert's settling keeps the rejoin floor. */
         var locksAsFloorIsKept = false
 
+        /**
+         * Whether the device stops, once, as a key-change alert's settling forgets the group whose
+         * MLS state it deleted, or as the group sync forgets a branch the server replaced, as a
+         * process that dies there would, the state gone and the database naming it still.
+         */
+        var stopsAsGroupIsForgotten = false
+        var stopsAsBranchIsForgotten = false
+
         init {
             keyCopies.copies[GROUP] = keyCopies.copyOf(groupKey = firstKey, sealedFor = GROUP, keyGeneration = FIRST_KEY_GENERATION)
             keyCopies.generations[GROUP] = FIRST_KEY_GENERATION
@@ -1048,7 +1131,10 @@ class GroupKeyAlertTest {
             deleteKeyAlert = { alerts.remove(it) },
             takenCommit = { groupUuid, generation -> keysOf(groupUuid)[generation] },
             keepRejoinFloor = rejoinFloors::keepFor,
+            rejoinFloorOf = rejoinFloors::of,
             forgetReplacedBranch = { groupUuid, epoch ->
+                check(!stopsAsBranchIsForgotten.also { stopsAsBranchIsForgotten = false }) { "The device stopped." }
+
                 keysOf(groupUuid).keys.removeAll { it > epoch }
                 groups[groupUuid] = groups.getValue(groupUuid).with(key = keysOf(groupUuid).getValue(epoch), mlsGroupId = null)
             },
@@ -1107,6 +1193,8 @@ class GroupKeyAlertTest {
                 rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch)
             },
             forgetForRejoin = { groupUuid ->
+                check(!stopsAsGroupIsForgotten.also { stopsAsGroupIsForgotten = false }) { "The device stopped." }
+
                 groups[groupUuid] = groups.getValue(groupUuid).with(mlsGroupId = null)
                 pending.remove(groupUuid)
                 alerts.remove(groupUuid)

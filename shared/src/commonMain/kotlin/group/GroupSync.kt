@@ -312,7 +312,8 @@ class GroupSyncPass(
  * [GroupDao.setLeafRenewalDueAt], [settleUnreleased] is [GroupMembershipSender.settleUnreleased],
  * [keyAlerts], [recordKeyAlert] and [deleteKeyAlert] are [KeyAlertDao.getGroupAlerts],
  * [KeyAlertDao.recordGroupAlert] and [KeyAlertDao.deleteGroupAlert], [takenCommit] and [forgetReplacedBranch] are [GroupDao.getKey] and
- * [GroupDao.forgetReplacedBranch], [keepRejoinFloor] is [RejoinFloors.keepFor],
+ * [GroupDao.forgetReplacedBranch], [keepRejoinFloor] and [rejoinFloorOf] are [RejoinFloors.keepFor]
+ * and [RejoinFloors.of],
  * [rebuildWakeList] is [WakeList.rebuild] and [now] is the time in milliseconds since the epoch, or
  * what a test stands in for any of them, as [resendScheduler] is for the scheduler bound on this
  * platform.
@@ -404,6 +405,7 @@ class GroupSync internal constructor(
     private val takenCommit: suspend (groupUuid: String, generation: Long) -> GroupKeyEntity? = { _, _ -> null },
     private val keepRejoinFloor: suspend (groupUuid: String, minEpoch: Long) -> Unit = { _, _ -> },
     private val forgetReplacedBranch: suspend (groupUuid: String, epoch: Long) -> Unit = { _, _ -> },
+    private val rejoinFloorOf: suspend (groupUuid: String) -> RejoinFloor? = { null },
     private val rebuildWakeList: suspend () -> Unit,
     private val now: () -> Long,
     private val resendScheduler: ResendScheduler,
@@ -502,6 +504,7 @@ class GroupSync internal constructor(
         takenCommit = groupDao::getKey,
         keepRejoinFloor = rejoinFloors::keepFor,
         forgetReplacedBranch = groupDao::forgetReplacedBranch,
+        rejoinFloorOf = rejoinFloors::of,
         rebuildWakeList = wakeList::rebuild,
         now = ::nowEpochMilliseconds,
         resendScheduler = resendScheduler,
@@ -930,7 +933,8 @@ class GroupSync internal constructor(
      * unacknowledged, nothing after it is read, and the group is noted in [behind], with no
      * failure: no later sync can read it before the user settles it. A Commit for an epoch this
      * device left, which the server stored in place of the one it took, see
-     * [GroupReading.replacedEpoch], has the group rejoined instead, see [forgetReplaced].
+     * [GroupReading.replacedEpoch], has the group rejoined instead, see [forgetReplaced]. So does a
+     * group whose MLS state this device deleted for that and did not forget, see [forgetDeleted].
      */
     private suspend fun drain(
         group: GroupEntity,
@@ -975,8 +979,10 @@ class GroupSync internal constructor(
 
         val current = try {
             client.epochKeyIn(mlsGroupId = mlsGroupId, groupUuid = group.uuid)
-        } catch (_: MlsException) {
+        } catch (exception: MlsException) {
             behind += group.uuid
+
+            if (exception is MlsException.GroupNotFound) return forgetDeleted(group = group, messages = messages)
 
             return GroupSyncError.Storage
         }
@@ -1114,7 +1120,9 @@ class GroupSync internal constructor(
      * replacement makes. Every Commit of the branch the server dropped is undone there with the keys
      * of the epochs it led to, see [GroupDao.forgetReplacedBranch]: the group is under keys its
      * creator's device lacks, and anything it sealed there no member could read. Returns what kept
-     * it from being done, the state left for the next sync, which reads the replacement again.
+     * it from being done, the state left for the next sync, which reads the replacement again. A
+     * process that does not live from the deletion to the forgetting leaves a state gone that the
+     * database still names, which the next sync forgets, see [forgetDeleted], the floor kept first.
      *
      * The creator replaces a Commit their device alone refused, a member's whose key they found not
      * to be theirs, see [GroupKeyAlerts], every other member's device having taken it: one of those
@@ -1136,6 +1144,31 @@ class GroupSync internal constructor(
         }
 
         forgetReplacedBranch(group.uuid, epoch)
+
+        return null
+    }
+
+    /**
+     * Forgets the MLS state of [group], which the library no longer holds though the database names
+     * it, for the rest of this pass to rejoin the group, see [GroupRejoiner], when a rejoin floor is
+     * kept for it: this device deleted it on purpose, keeping the floor first, and stopped before it
+     * forgot it, the server having replaced the Commit it took, see [forgetReplaced], or the user
+     * having pinned anew a key an alert was raised for, see [GroupKeyAlerts]. Then, the first Commit
+     * of [messages], those waiting there, built in an epoch the group left, is the replacement, and
+     * the branch past it goes with the state, see [GroupDao.forgetReplacedBranch]. With no floor kept,
+     * nothing says why the state is gone, and the group is left as it is, reported as storage
+     * failing.
+     *
+     * Throws [IllegalStateException] when the device is locked, as every read of the vault does.
+     */
+    private suspend fun forgetDeleted(group: GroupEntity, messages: List<GroupMessageDto>): GroupSyncError? {
+        rejoinFloorOf(group.uuid) ?: return GroupSyncError.Storage
+
+        val replacedEpoch = messages.firstNotNullOfOrNull { message ->
+            runCatching { Base64.Default.decode(message.ciphertext) }.getOrNull()?.let { commitEpochOf(message = it) }
+        }
+
+        forgetReplacedBranch(group.uuid, minOf(replacedEpoch ?: group.keyGeneration, group.keyGeneration))
 
         return null
     }
