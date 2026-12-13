@@ -176,13 +176,10 @@ class GroupEntity(
     val leafRenewalDueAt: Long? = null,
 
     /**
-     * Whether the user's leaf in the group's MLS tree still holds the key of the last-resort key
-     * package they joined it from, which outlives the join: set by such a join, see
-     * `group.GroupSync.enter`, and cleared by the next Commit of theirs the server takes, which
-     * renews the leaf, see [database.data.local.dao.GroupDao.takeCommittedKey]. Its renewal then
-     * waits on nothing but the group being in step, not even on a member who asked for a GroupInfo
-     * of the epoch the group is in, whom every other renewal waits for, see
-     * `group.GroupSync.renewLeaves`.
+     * Whether the user's leaf in the group still holds the key of the last-resort key package they
+     * joined it from: set by such a join, see `group.GroupSync.enter`, and cleared by their next
+     * Commit the server takes, see [database.data.local.dao.GroupDao.takeCommittedKey]. Its renewal
+     * waits for no member's GroupInfo request, see `group.GroupSync.renewLeaves`.
      */
     @ColumnInfo(defaultValue = "0")
     val isLeafFromLastResort: Boolean = false,

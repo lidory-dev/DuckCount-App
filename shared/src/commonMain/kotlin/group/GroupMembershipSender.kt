@@ -38,12 +38,10 @@ import kotlin.time.Duration.Companion.seconds
 private const val UNANSWERED_RESEND_SECONDS = 60L
 
 /**
- * How long after it went out a request storing a Commit is taken to be over on the server, stored or
- * not for good: far past what this device waits for its answer, see
- * [networking.LARGE_BODY_TIMEOUT_MILLIS], and past anything the server, or the proxy in front of
- * it, keeps one going for once the device gave up on it. Until then, a send whose answer was lost
- * may still be stored, whatever the server answers a later send of the same change, see
- * [GroupMembershipSender].
+ * How long a request storing a Commit may still be stored once it went out: far past this device's
+ * timeout, see [networking.LARGE_BODY_TIMEOUT_MILLIS], and anything the server or its proxy keeps
+ * one going for. Until then, a send whose answer was lost may be stored whatever the server answers
+ * a later send of the same change, see [GroupMembershipSender].
  */
 internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
 

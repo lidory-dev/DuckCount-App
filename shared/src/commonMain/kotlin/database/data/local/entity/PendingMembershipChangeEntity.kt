@@ -55,13 +55,12 @@ data class PendingMembershipChangeEntity(
     val isOutdated: Boolean = false,
 
     /**
-     * For an update of the user's own leaf, see [MembershipChangeKind.SELF_UPDATE], when the
-     * latest send of it that may still be under way on the server went out, in milliseconds since
-     * the epoch: recorded before each send, and once the server answered a send again without
-     * storing it, which says nothing of an earlier send whose answer was lost, put back to that
-     * earlier one, or to none once it can no longer be stored, see `group.COMMIT_REQUEST_LIFETIME`.
-     * Such an answer drops the update only then, see `group.GroupMembershipSender`. Null for one
-     * never sent, and for every other kind, which goes by its nonce alone.
+     * For an update of the user's own leaf, see [MembershipChangeKind.SELF_UPDATE], when its latest
+     * send that may still be under way on the server went out, in milliseconds since the epoch, see
+     * `group.GroupMembershipSender`: set before each send, put back to the earlier one when a
+     * resend is answered without being stored, and to none once no send can be stored any more, see
+     * `group.COMMIT_REQUEST_LIFETIME`. Null for one never sent, and for every other kind, which
+     * goes by its nonce alone.
      */
     val sentAt: Long? = null,
 )

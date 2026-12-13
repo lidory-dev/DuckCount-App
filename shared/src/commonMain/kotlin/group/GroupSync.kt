@@ -2604,41 +2604,34 @@ class GroupSync internal constructor(
      * [GroupMembershipSender], so an update is due a period after the last, give or take, see
      * [LEAF_RENEWAL_PERIOD], and at once after a join from the user's last-resort key package, which
      * outlives the join, see [enter]: by this very pass, which runs this once the groups are taken
-     * in and caught up, and before the user's profile key is posted, which an update left pending
-     * holds back, see [drainAll]. A group held before this device kept track is given a moment
-     * within a period, see [firstLeafRenewalAfter], so that no sync renews every group at once.
+     * in, and before the user's profile key is posted, which a pending update holds back, see
+     * [drainAll]. A group held before this device kept track is given a moment within a period, see
+     * [firstLeafRenewalAfter], so that no sync renews every group at once.
      *
      * Only in a group in step with the server, see [isRenewable]: elsewhere the server would take
      * no Commit of the epoch this device is at, or would take it over a change of the user's still
      * waiting, or the update would link the user's older keys to a group no member confirmed. A
-     * group due that is not in step waits for a pass that finds it so. Nor while the listing says
-     * another member asked for a GroupInfo of the epoch the group is in, see
-     * [GroupDto.groupInfoWanted], which this pass publishes and an update would leave behind, see
-     * [GroupRejoiner.publishUnderGroupsLock]: but for a leaf still holding the key of the user's
-     * last-resort key package, see [GroupEntity.isLeafFromLastResort], which waits on nobody.
-     *
-     * In a group the user owns whose listing names a generation to climb back to, see
-     * [GroupDto.catchUpEpoch], updates go one after the other until the group is there, whenever
-     * the user's leaf is due and whoever asked for a GroupInfo, see [catchUp].
+     * group due that is not in step waits for a pass that finds it so. Nor while a member asks for
+     * a GroupInfo of its epoch, which an update would leave behind, see [GroupDto.groupInfoWanted],
+     * unless the leaf is still the last-resort one, see [GroupEntity.isLeafFromLastResort]. A group
+     * the user owns climbs back to [GroupDto.catchUpEpoch] whatever its due time and those
+     * requests, see [catchUp].
      *
      * Refused for its epoch, another member's Commit having taken it first, the group is read, see
      * [drain], and the update made once more over that Commit if the group is still in step: once
-     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, or over the
-     * server's limit, the groups after it wait for the next pass: the next request would fare no
-     * better, and the sender booked one, see [GroupMembershipSender]; and one not heard to be taken
-     * is noted in [behind]. Answered `404` as it first went out, a server that takes no update yet,
-     * which fails nothing, see [GroupApi.selfUpdate], or a user removed from the group since it was
-     * listed, every renewal due within a day is pushed back to then, see [deferRenewals], so that
-     * one sync a day asks, whatever the number of groups; but a catch-up's update answered so holds
-     * back that catch-up alone, see [catchUp]. When an update the server refused or could not take
-     * is due again, the sender decides. One the library refuses to build, which it does again for as
-     * long as the group stays as it is, is reported and due again a day on, see
-     * [LEAF_RENEWAL_BACKOFF].
+     * at most for a group in a pass, as for [dropDeparted]. Not heard to be taken, the group noted
+     * in [behind], or over the server's limit, the groups after it wait for the next pass, which
+     * the sender booked, the next request faring no better, see [GroupMembershipSender]. A `404` to
+     * the first send of a routine update, a server that takes no update yet or a user removed since
+     * the listing, see [GroupApi.selfUpdate], fails nothing and pushes every renewal due within a
+     * day back to then, see [deferRenewals]; a catch-up's holds back that catch-up alone, see
+     * [catchUp]. When a refused update is due again, the sender decides; [renew] does for one the
+     * library refuses.
      *
-     * The next sync is booked for the soonest renewal due later, or catch-up held back until later,
-     * see [ResendScheduler], so that a device nothing else wakes renews on time all the same. Never
-     * one already due: a group out of step until something else changes would have it book itself
-     * at once, for good.
+     * The next sync is booked for the soonest renewal due, or catch-up held, later, see
+     * [ResendScheduler], so that a device nothing else wakes renews on time all the same. Never one
+     * already due: a group out of step until something else changes would have it book itself at
+     * once, for good.
      */
     private suspend fun renewLeaves(
         listings: Map<String, GroupDto>,
@@ -2724,25 +2717,18 @@ class GroupSync internal constructor(
     }
 
     /**
-     * Brings [group], which the user owns and which the server lists as [listing], in step with it,
-     * back to the generation it is to climb back to, see [GroupDto.catchUpEpoch], with updates of
-     * the user's leaf one after the other, see [renew], until it is there, or until the first that
-     * is not taken, which it returns, noting in [removed] and [behind] what reading the group came
-     * to, see [drain], and [MAX_CATCH_UP_UPDATES] at most.
+     * Sends updates of the user's leaf in [group], which they own, one after the other, see
+     * [renew], until it reaches the generation [listing] names to climb back to, see
+     * [GroupDto.catchUpEpoch], [MAX_CATCH_UP_UPDATES] at most, and returns the first not taken,
+     * noting in [removed] and [behind] what reading the group came to, see [drain]. The members the
+     * replacement locked out wait for a GroupInfo of that generation, which the owner's device is
+     * the one sure to be in step to reach: so the updates wait neither for the leaf to be due nor
+     * for their requests. Once one is taken, the next sync is booked at once, for the rest and for
+     * the GroupInfo of the generation reached, which this pass's listing is too old to publish.
      *
-     * Members whose devices took the Commits the owner's replacement reverted rejoin only from a
-     * GroupInfo of that generation or a later one, and only a device in the group can take it
-     * there: the owner's, as a rule, every other member's device having had to leave it. So the
-     * updates wait on nothing: neither on when the user's leaf is due, nor on whoever asked for a
-     * GroupInfo, which is what they wait for. Once one was made, the next sync is booked at once, for
-     * the rest, and for the GroupInfo of the generation reached, which this pass, whose listing is
-     * older, does not publish, see [GroupRejoiner.publishUnderGroupsLock].
-     *
-     * One pushed back, over the server's limit, or refused by it or by the library, see
-     * [LeafRenewal.isDeferred], holds the catch-up of the group back as long, see [catchUpHeldUntil].
-     * One answered `404` as it first went out holds it back [CATCH_UP_NOT_FOUND_HOLD] from [now], when
-     * the renewals set out, pushing back no renewal, and the groups after it wait for the next pass,
-     * see [LeafRenewal.Held].
+     * One pushed back, see [LeafRenewal.isDeferred], holds the catch-up back as long; one answered
+     * `404` as it first went out, [CATCH_UP_NOT_FOUND_HOLD] from [now], when the renewals set out,
+     * pushing back no renewal, and returned as [LeafRenewal.Held]. See [catchUpHeldUntil].
      */
     private suspend fun catchUp(
         group: GroupEntity,
