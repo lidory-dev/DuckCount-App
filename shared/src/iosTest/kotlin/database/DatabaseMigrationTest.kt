@@ -232,8 +232,8 @@ class DatabaseMigrationTest {
 
     /**
      * A key derived before version 6 reads as taken neither from a Commit read nor from one of the
-     * user's, which a Commit handed back can then never be taken for the replacement of, see
-     * `group.GroupSync`; and the alerts start out empty.
+     * user's, a Commit handed back then held to the links the server lists to be told from a
+     * replacement, see `group.GroupSync`; and the alerts start out empty.
      */
     @Test
     fun `a group key written by version 5 comes through to version 6 taken from no known Commit`() = runBlocking<Unit> {

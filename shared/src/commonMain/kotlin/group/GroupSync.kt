@@ -900,6 +900,57 @@ class GroupSync internal constructor(
     }
 
     /**
+     * Whether the Commit for [epoch] held in the message [messageUuid], which the group [groupUuid]
+     * left, is one the server stored in place of the one this device took there, see
+     * [forgetReplaced]: the server stores a single Commit for an epoch, but for the creator's
+     * replacement of one only their device refused, which reverts it and every one after it. The
+     * Commit this device took, handed back again, its acknowledgement lost, is no replacement, and
+     * neither is anything for an epoch it reached otherwise, nor one it holds no key past.
+     *
+     * Which Commit it took is told by the message it read it from, this pass, see [read], or before,
+     * see [GroupKeyEntity.commitMessageUuid], or by its being the user's own, see
+     * [GroupKeyEntity.isOwnCommit]. A key derived with neither, before version 6 say, or once the
+     * process died before the keys of what the library stored were, is held to the links the server
+     * lists for the generation after [epoch], see [GroupKeyLinks], those the user published aside:
+     * the server deletes those of the Commits it reverts, so that one opening under this device's
+     * key, to the key it holds of [epoch] when it holds it, says the Commit it took is the one the
+     * server holds, and none opening, with any listed, says it was replaced. None listed says
+     * nothing, and the Commit is taken as handed back.
+     */
+    private suspend fun isReplacement(
+        groupUuid: String,
+        epoch: Long,
+        messageUuid: String,
+        read: Map<Long, String>,
+    ): Result<Boolean, NetworkError> {
+        read[epoch + 1]?.let { return Result.Success(it != messageUuid) }
+
+        val taken = takenCommit(groupUuid, epoch + 1) ?: return Result.Success(false)
+
+        if (taken.isOwnCommit) return Result.Success(true)
+
+        taken.commitMessageUuid?.let { return Result.Success(it != messageUuid) }
+
+        val selfUuid = userUuid()
+
+        val links = when (val listed = keyLinks(groupUuid)) {
+            is Result.Success -> listed.data.filter { it.generation == epoch + 1 && it.publisherUuid != selfUuid }
+            is Result.Error -> return listed
+        }
+
+        if (links.isEmpty()) return Result.Success(false)
+
+        val previous = takenCommit(groupUuid, epoch)?.groupKey
+
+        val isOnServerBranch = links.any { link ->
+            link.previousKey.openKeyLink(groupKey = taken.groupKey, groupUuid = groupUuid, generation = epoch + 1)
+                ?.let { opened -> previous == null || opened.contentEquals(previous) } == true
+        }
+
+        return Result.Success(!isOnServerBranch)
+    }
+
+    /**
      * Reads what waits for the user in [group], whose MLS group [mlsGroupId] this device holds, in
      * the order the server lists it, see [readAll], and acts on what that came to: the user removed,
      * which leaves the group on this device read-only, its MLS state deleted, see
@@ -1295,7 +1346,7 @@ class GroupSync internal constructor(
      * or up to one that cannot be read yet, which stops the group there, everything after it
      * waiting behind it, a Commit refused for its key among them, see
      * [GroupMessageReading.KeyChanged]. Or up to a Commit for an epoch the group left that is not
-     * the one this device took there, see [TakenCommit.isReplacedBy].
+     * the one this device took there, see [isReplacement].
      */
     private suspend fun readAll(
         client: MlsClient,
@@ -1379,15 +1430,24 @@ class GroupSync internal constructor(
                 is GroupMessageReading.HandedProfileKeys -> profileKeys += reading.handover
 
                 is GroupMessageReading.RefusedCommit -> {
-                    val takenThere = if (reading.epoch < epochNow) {
-                        commitMessageUuids[reading.epoch + 1]?.let { TakenCommit(messageUuid = it, isOwn = false) }
-                            ?: takenCommit(groupUuid, reading.epoch + 1)
-                                ?.let { TakenCommit(messageUuid = it.commitMessageUuid, isOwn = it.isOwnCommit) }
-                    } else {
-                        null
+                    val isReplacement = reading.epoch < epochNow && when (
+                        val replaced = isReplacement(
+                            groupUuid = groupUuid,
+                            epoch = reading.epoch,
+                            messageUuid = message.uuid,
+                            read = commitMessageUuids,
+                        )
+                    ) {
+                        is Result.Success -> replaced.data
+
+                        is Result.Error -> return readingOf(
+                            isRemoved = false,
+                            removerUuid = null,
+                            failure = GroupSyncError.Network(replaced.error),
+                        )
                     }
 
-                    if (takenThere?.isReplacedBy(messageUuid = message.uuid) == true) {
+                    if (isReplacement) {
                         return readingOf(isRemoved = false, removerUuid = null, failure = null, replacedEpoch = reading.epoch)
                     }
 
@@ -3314,23 +3374,6 @@ private class KeyChange(val memberUuid: String, val epoch: Long, val messageUuid
         messageUuid = messageUuid,
         pinnedAtAlert = pinned,
     )
-}
-
-/**
- * The Commit this device took for an epoch, which led it to the next, see [GroupKeyEntity]: of
- * somebody else's, read from the message [messageUuid], or the user's own, [isOwn]; neither known for
- * a key it got otherwise.
- */
-private class TakenCommit(val messageUuid: String?, val isOwn: Boolean) {
-
-    /**
-     * Whether the Commit for the same epoch held in the message [messageUuid] is one the server
-     * stored in its place, see [GroupSync.forgetReplaced]: the server stores a single Commit for an
-     * epoch, but for the creator's replacement of one only their device refused, which reverts it
-     * and every one after it. The Commit this device took, handed back again, its acknowledgement
-     * lost, is no replacement, and neither is anything for an epoch it reached otherwise.
-     */
-    fun isReplacedBy(messageUuid: String): Boolean = isOwn || (this.messageUuid != null && this.messageUuid != messageUuid)
 }
 
 /**

@@ -645,6 +645,64 @@ class GroupKeyAlertTest {
     }
 
     /**
+     * Carol took Bob's update before version 6 recorded which message each key came from: Alice's
+     * removal of Bob, which reverts it, is told from it by the links the server lists for the epoch
+     * it makes, none of which opens under the key Carol holds of it, and Carol rejoins the group.
+     */
+    @Test
+    fun `a replacement of a Commit taken before version 6 is told by the links and the member rejoins`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            bobDevice.renew()
+            aliceDevice.sync()
+            carolDevice.sync()
+
+            carolDevice.keys[2L] = carolDevice.keys.getValue(2L).takenUnknowingly()
+
+            assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+            assertNull(carolDevice.sync().failure)
+            assertNull(carolDevice.group().mlsGroupId)
+            assertEquals(FIRST_KEY_GENERATION, carolDevice.group().keyGeneration)
+            assertTrue(CAROL in server.requests)
+
+            assertNull(aliceDevice.sync().failure)
+            assertNull(carolDevice.sync().failure)
+
+            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(setOf(ALICE, CAROL), carol.rosterOf(mlsGroupId = rejoined).memberUuids.toSet())
+        }
+
+    /**
+     * Bob's update, which Carol's device took before version 6 recorded its message, handed back as
+     * its acknowledgement was lost: the links the server lists for the epoch it makes open under the
+     * key Carol holds of it, and it is no replacement.
+     */
+    @Test
+    fun `a Commit taken before version 6 handed back again is told from a replacement by the links`() =
+        runBlocking<Unit> {
+            bobDevice.renew()
+
+            val update = server.messagesTo(CAROL).single()
+
+            carolDevice.losesAcknowledgements = true
+            carolDevice.sync()
+            carolDevice.losesAcknowledgements = false
+
+            carolDevice.keys[2L] = carolDevice.keys.getValue(2L).takenUnknowingly()
+
+            assertEquals(listOf(update.uuid), server.messagesTo(CAROL).map { it.uuid })
+
+            assertNull(carolDevice.sync().failure)
+            assertNotNull(carolDevice.group().mlsGroupId)
+            assertEquals(2L, carolDevice.group().keyGeneration)
+            assertTrue(server.messagesTo(CAROL).isEmpty())
+            assertTrue(server.requests.isEmpty())
+        }
+
+    /**
      * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], apart from her device's
      * sync, his device standing nowhere.
      */
@@ -805,8 +863,9 @@ class GroupKeyAlertTest {
 
         /**
          * The owner's replacement: every Commit from the epoch it names on undone, its message dropped
-         * for whoever has yet to fetch it, the group back at that epoch, and the owner's stored in
-         * their place, for every current member, those it removes included.
+         * for whoever has yet to fetch it, and the links of the generations it led to, the group back
+         * at that epoch, and the owner's stored in their place, for every current member, those it
+         * removes included.
          */
         fun replace(senderUuid: String, body: ReplaceGroupCommitBody): GroupMembershipAnswer {
             replacements += body
@@ -815,6 +874,7 @@ class GroupKeyAlertTest {
 
             queues.values.forEach { queue -> queue.removeAll { it.uuid in reverted } }
             commits.removeAll { it.second in reverted }
+            links.removeAll { it.generation > body.replacesEpoch }
             generation = body.replacesEpoch
             groupInfos.clear()
 
@@ -1337,6 +1397,15 @@ private fun GroupEntity.with(
     isLeft = isLeft,
     handedProfileKeyHash = handedProfileKeyHash,
     isAwaitingOwner = isAwaitingOwner,
+)
+
+/** [this] as a version 5 database leaves it once migrated: taken from no known Commit, see [GroupKeyEntity.commitMessageUuid]. */
+private fun GroupKeyEntity.takenUnknowingly() = GroupKeyEntity(
+    groupUuid = groupUuid,
+    generation = generation,
+    groupKey = groupKey,
+    isLinkOwed = isLinkOwed,
+    isRecovered = isRecovered,
 )
 
 private fun GroupKeyEntity.linkSeen() = GroupKeyEntity(

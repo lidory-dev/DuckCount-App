@@ -57,7 +57,8 @@ class GroupKeyEntity(
      * or null when it reached it otherwise, by a Commit of its own, see [isOwnCommit], a Welcome,
      * the chain of links or the user's copy, or before version 6: what tells a Commit the server
      * stored in place of the one this device took, which this device cannot follow, from that very
-     * Commit handed back again, see `group.GroupSync`.
+     * Commit handed back again, see `group.GroupSync`. With neither it nor [isOwnCommit], the links
+     * the server lists for this generation tell them apart instead.
      */
     val commitMessageUuid: String? = null,
 
