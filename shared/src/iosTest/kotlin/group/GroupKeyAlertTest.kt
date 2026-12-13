@@ -26,6 +26,7 @@ import mls.rejoinGroupInfoIn
 import mls.removeMembersFrom
 import mls.rosterOf
 import uniffi.lib_duckcount.MlsClient
+import uniffi.lidory_crypto_core.ProcessedMessage
 import util.EmptyResult
 import util.NetworkError
 import util.Result
@@ -350,6 +351,72 @@ class GroupKeyAlertTest {
 
             assertEquals(DAVE, found.memberUuid)
             assertEquals(dave.safetyNumberForKey(peerUserUuid = CAROL, peerSignatureKey = carol.signaturePublicKey()), found.safetyNumber)
+        }
+
+    /**
+     * Carol pinned Dave's key, under which her tree holds him, and Alice's Commit removes him and
+     * seats him again under a new key: his key is read not from the tree, which holds the one pinned,
+     * but from the GroupInfo of the epoch the Commit makes that Bob, who took it, publishes once
+     * asked. Found genuine, it is pinned anew, and Carol rejoins the group, Dave in it under that key.
+     */
+    @Test
+    fun `the key of a member a Commit removes and seats again is read from a GroupInfo of its epoch`() =
+        runBlocking<Unit> {
+            carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
+            carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+            val welcome = aliceSeatsDave()
+
+            assertNull(bobDevice.sync().failure)
+            assertNull(carolDevice.sync().failure)
+
+            val newDave = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
+
+            alice.pinInstead(userUuid = DAVE, signatureKey = newDave.signaturePublicKey())
+            bob.clearIdentityPin(userUuid = DAVE)
+
+            aliceSeatsDaveAgain(welcome = welcome, daveClient = newDave)
+
+            assertNull(carolDevice.sync().failure)
+
+            val alert = assertNotNull(carolDevice.alerts[GROUP])
+            val carolGroup = checkNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(DAVE, alert.memberUuid)
+            assertContentEquals(dave.signaturePublicKey(), alert.pinnedAtAlert)
+            assertContentEquals(
+                dave.signaturePublicKey(),
+                carol.rosterOf(mlsGroupId = carolGroup).members.single { it.userUuid == DAVE }.signatureKey,
+            )
+
+            assertEquals(KeyToVerify.Waiting, carolDevice.keyToVerify())
+            assertTrue(CAROL in server.requests)
+
+            assertNull(bobDevice.sync().failure)
+            assertTrue(BOB in server.groupInfos)
+
+            val found = assertIs<KeyToVerify.Found>(carolDevice.keyToVerify())
+
+            assertEquals(DAVE, found.memberUuid)
+            assertEquals(
+                newDave.safetyNumberForKey(peerUserUuid = CAROL, peerSignatureKey = carol.signaturePublicKey()),
+                found.safetyNumber,
+            )
+
+            assertEquals(Result.Success(Unit), carolDevice.confirm(safetyNumber = found.safetyNumber))
+
+            assertContentEquals(newDave.signaturePublicKey(), carol.pinnedSignatureKey(userUuid = DAVE))
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertNull(carolDevice.group().mlsGroupId)
+
+            assertNull(carolDevice.sync().failure)
+
+            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertContentEquals(
+                newDave.signaturePublicKey(),
+                carol.rosterOf(mlsGroupId = rejoined).members.single { it.userUuid == DAVE }.signatureKey,
+            )
         }
 
     /** Once the group moved past the epoch the Commit makes, no GroupInfo ties a key to it. */
@@ -900,8 +967,9 @@ class GroupKeyAlertTest {
     }
 
     /**
-     * A key the group holds that this device pinned as the Commit was refused is nothing to verify,
-     * and nothing to confirm or finish: the Commit gave its committer another key.
+     * A key the group holds that this device pinned as the Commit was refused is not read from the
+     * tree, which holds it, but from a GroupInfo of the epoch the Commit makes, which Carol publishes
+     * once asked: holding it too, it is nothing to verify, and nothing to confirm or finish.
      */
     @Test
     fun `a key the device pinned as the Commit was refused is nothing to verify`() = runBlocking<Unit> {
@@ -919,6 +987,12 @@ class GroupKeyAlertTest {
             messageUuid = alert.messageUuid,
             pinnedAtAlert = bob.signaturePublicKey(),
         )
+
+        assertEquals(KeyToVerify.Waiting, aliceDevice.keyToVerify())
+        assertTrue(ALICE in server.requests)
+
+        assertNull(carolDevice.sync().failure)
+        assertTrue(CAROL in server.groupInfos)
 
         assertEquals(KeyToVerify.NothingToVerify, aliceDevice.keyToVerify())
 
@@ -1114,7 +1188,7 @@ class GroupKeyAlertTest {
         on: Server = server,
         mlsGroupId: ByteArray = creation.mlsGroupId,
         daveClient: MlsClient = dave,
-    ) {
+    ): ByteArray {
         val added = alice.addMembersTo(
             mlsGroupId = mlsGroupId,
             invitees = listOf(daveClient.inviteeKeyPackage()),
@@ -1124,6 +1198,46 @@ class GroupKeyAlertTest {
         alice.applyPendingCommitIn(mlsGroupId = mlsGroupId, groupUuid = on.groupUuid)
 
         on.seats(userUuid = DAVE, commit = added.commit, welcome = added.welcome)
+
+        return added.welcome
+    }
+
+    /**
+     * Alice removes Dave, whose device has him propose to leave and whose proposal every member's
+     * group keeps, as only one processed without a policy does, and seats him again under the key of
+     * [daveClient], in one Commit, apart from her device's sync. Dave joins from [welcome] first.
+     */
+    private suspend fun aliceSeatsDaveAgain(welcome: ByteArray, daveClient: MlsClient) {
+        dave.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+
+        val daveGroup = dave.joinGroup(
+            welcome = welcome,
+            expectedGroupUuid = GROUP,
+            expectedMembers = listOf(ALICE, BOB, CAROL),
+            pinMembers = false,
+        ).mlsGroupId
+
+        val leaving = dave.loadGroup(mlsGroupId = daveGroup).use { it.proposeSelfRemove() }
+
+        for ((client, mlsGroupId) in listOf(
+            alice to creation.mlsGroupId,
+            bob to checkNotNull(bobDevice.group().mlsGroupId),
+            carol to checkNotNull(carolDevice.group().mlsGroupId),
+        )) {
+            client.loadGroup(mlsGroupId = mlsGroupId).use { group ->
+                assertIs<ProcessedMessage.Proposal>(group.processIncomingMessage(message = leaving, policy = null))
+            }
+        }
+
+        val added = alice.addMembersTo(
+            mlsGroupId = creation.mlsGroupId,
+            invitees = listOf(daveClient.inviteeKeyPackage()),
+            welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
+        )
+
+        alice.applyPendingCommitIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
+
+        server.stores(commit = added.commit, senderUuid = ALICE, departedMemberUuids = emptyList())
     }
 
     /** Alice removes [userUuid] from her group, apart from her device's sync. */

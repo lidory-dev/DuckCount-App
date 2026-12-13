@@ -42,7 +42,8 @@ class GroupKeyAlertEntity(
     /**
      * The key this device pinned for [memberUuid] when the Commit was refused, null had it none: a
      * key found equal to it is nothing to verify, and one equal to the pin since, but not to it, is
-     * one the user verified already, see `group.GroupKeyAlerts.keyToVerify`.
+     * one the user verified already, see `group.GroupKeyAlerts.keyToVerify`. The tree holding them
+     * under it, their key is read from a GroupInfo instead.
      */
     val pinnedAtAlert: ByteArray?,
 

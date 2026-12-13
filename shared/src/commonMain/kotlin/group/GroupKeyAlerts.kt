@@ -77,18 +77,20 @@ sealed interface KeyToVerify {
 
     /**
      * Nothing yet: the key is read from a GroupInfo another member's device publishes once asked,
-     * which it has yet to, see [GroupApi.requestRejoin]. The user asks again later.
+     * which it has yet to, see [GroupApi.requestRejoin]. The user asks again later. None comes for a
+     * Commit nobody took, one giving its committer another key: there is nothing to verify once the
+     * group moved past its epoch, see [NothingToVerify].
      */
     data object Waiting : KeyToVerify
 
     /**
-     * There is no key to verify: the key the group holds is the one this device pinned when the
-     * Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert], which gave its committer another
-     * key, which no member takes; or none can be read, no GroupInfo of the epoch the refused Commit
-     * makes being had any more, the group having moved past it, or the group's MLS state being gone,
-     * while this device pins for the member the key it pinned then, or none, see [Trusted]. The pin
-     * stays: the user leaves the group, or its creator removes the member, see [GroupKeyAlerts.reject],
-     * which a creator whose device lost the group's MLS state cannot.
+     * There is no key to verify: the key a GroupInfo of the epoch the refused Commit makes holds is
+     * the one this device pinned when the Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert];
+     * or none can be read, no GroupInfo of that epoch being had any more, the group having moved past
+     * it, or the group's MLS state being gone, while this device pins for the member the key it
+     * pinned then, or none, see [Trusted]. The pin stays: the user leaves the group, or its creator
+     * removes the member, see [GroupKeyAlerts.reject], which a creator whose device lost the group's
+     * MLS state cannot.
      */
     data object NothingToVerify : KeyToVerify
 }
@@ -152,7 +154,9 @@ sealed interface KeyAlertError : Error {
  *
  * 1. The key the group holds for them is read, see [keyToVerify]. A member a Commit held to their
  *    leaf, their update or their removal of somebody departed, is in this device's tree under it.
- *    One the creator's Commit seats is not, and their key is read from a GroupInfo of the epoch the
+ *    One the creator's Commit seats is not, nor one it removes and seats again under another key,
+ *    whom the tree holds under the key pinned as it was refused, see
+ *    [GroupKeyAlertEntity.pinnedAtAlert]. Their key is read from a GroupInfo of the epoch the
  *    Commit makes that another member signed, which the members' devices publish once asked, see
  *    [GroupApi.requestRejoin]: of that epoch, and signed by a member this device's tree holds other
  *    than them, which ties the key to the Commit, the server serving only GroupInfos members signed.
@@ -545,10 +549,11 @@ class GroupKeyAlerts internal constructor(
 
     /**
      * The key the group of [held] holds for the member its alert names, see [GroupKeyAlerts]: from
-     * this device's tree, or else from a GroupInfo of the epoch the refused Commit makes that a
-     * member of that tree other than them signed, the members' devices asked for one when [asks]
-     * and none was published yet. None when the group's MLS state is gone, or no GroupInfo of that
-     * epoch can be had any more, see [KeyRead.Unread].
+     * this device's tree where it holds them under another key than the one pinned as the Commit was
+     * refused, see [GroupKeyAlertEntity.pinnedAtAlert], or else from a GroupInfo of the epoch the
+     * refused Commit makes that a member of that tree other than them signed, the members' devices
+     * asked for one when [asks] and none was published yet. None when the group's MLS state is gone,
+     * or no GroupInfo of that epoch can be had any more, see [KeyRead.Unread].
      */
     private suspend fun keyOf(held: HeldAlert, asks: Boolean): Result<KeyRead, KeyAlertError> {
         val memberUuid = held.alert.memberUuid
@@ -570,7 +575,8 @@ class GroupKeyAlerts internal constructor(
 
         fun readOf(key: ByteArray) = KeyRead.Found(key = key, pinned = pinned)
 
-        members.firstOrNull { it.userUuid == memberUuid }?.let { return Result.Success(readOf(it.signatureKey)) }
+        members.firstOrNull { it.userUuid == memberUuid && !(it.signatureKey contentEquals held.alert.pinnedAtAlert) }
+            ?.let { return Result.Success(readOf(it.signatureKey)) }
 
         val signers = members.associate { it.userUuid to it.signatureKey } - memberUuid
 
@@ -645,9 +651,9 @@ private class HeldAlert(
 private sealed interface KeyRead {
 
     /**
-     * The group holds the member under [key], and this device pins [pinned] for them: the same, once
-     * the user pinned it anew, or once their Commit gave their own leaf another key, which no member
-     * takes, the tree holding the pinned one still, which [wasPinnedAtAlert] tells apart.
+     * The group holds the member under [key], and this device pins [pinned] for them: the same once
+     * the user pinned it anew. A GroupInfo may hold the key pinned as the Commit was refused, which
+     * [wasPinnedAtAlert] tells apart; the tree's is read only when it is another.
      */
     class Found(val key: ByteArray, val pinned: ByteArray?) : KeyRead {
         val isPinned: Boolean
