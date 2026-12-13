@@ -915,14 +915,17 @@ class GroupSync internal constructor(
      * the server deletes those of the Commits it reverts, so that one opening under this device's
      * key, to the key it holds of [epoch] when it holds it, says the Commit it took is the one the
      * server holds, and none opening, with any listed, says it was replaced. None listed says
-     * nothing, and the Commit is taken as handed back; so does a `404`, which the server answers a
-     * former member, whose removal is among the messages after it.
+     * nothing, and the Commit is taken as handed back; so does a `404` once the server no longer
+     * lists the group to the user, [isListed] false: it answers a former member so, whose removal is
+     * among the messages after it. To a member it lists, a `404` is the proxy in front of it as it is
+     * redeployed, see [GroupApi.keyLinks], a failure the next sync tries again.
      */
     private suspend fun isReplacement(
         groupUuid: String,
         epoch: Long,
         messageUuid: String,
         read: Map<Long, String>,
+        isListed: Boolean,
     ): Result<Boolean, NetworkError> {
         read[epoch + 1]?.let { return Result.Success(it != messageUuid) }
 
@@ -936,8 +939,7 @@ class GroupSync internal constructor(
 
         val links = when (val listed = keyLinks(groupUuid)) {
             is Result.Success -> listed.data.filter { it.generation == epoch + 1 && it.publisherUuid != selfUuid }
-            Result.Error(NetworkError.NOT_FOUND) -> emptyList()
-            is Result.Error -> return listed
+            is Result.Error -> if (listed.error == NetworkError.NOT_FOUND && !isListed) emptyList() else return listed
         }
 
         if (links.isEmpty()) return Result.Success(false)
@@ -1048,6 +1050,7 @@ class GroupSync internal constructor(
             memberUuids = memberUuidsOf(group.uuid),
             epoch = current.epoch,
             messages = messages,
+            isListed = listing != null,
         )
 
         if (reading.failure != null || reading.keyChange != null || reading.replacedEpoch != null) behind += group.uuid
@@ -1357,7 +1360,8 @@ class GroupSync internal constructor(
      * or up to one that cannot be read yet, which stops the group there, everything after it
      * waiting behind it, a Commit refused for its key among them, see
      * [GroupMessageReading.KeyChanged]. Or up to a Commit for an epoch the group left that is not
-     * the one this device took there, see [isReplacement].
+     * the one this device took there, see [isReplacement], whether the server lists the group to the
+     * user, [isListed], telling what a `404` to its links says.
      */
     private suspend fun readAll(
         client: MlsClient,
@@ -1367,6 +1371,7 @@ class GroupSync internal constructor(
         memberUuids: List<String>,
         epoch: Long,
         messages: List<GroupMessageDto>,
+        isListed: Boolean,
     ): GroupReading {
         val handled = mutableListOf<String>()
         var membersAfter: List<String>? = null
@@ -1447,6 +1452,7 @@ class GroupSync internal constructor(
                             epoch = reading.epoch,
                             messageUuid = message.uuid,
                             read = commitMessageUuids,
+                            isListed = isListed,
                         )
                     ) {
                         is Result.Success -> replaced.data
@@ -2653,6 +2659,7 @@ class GroupSync internal constructor(
                     memberUuids = inspection.memberUuids + selfUuid,
                     epoch = welcomeKey?.epoch ?: Long.MIN_VALUE,
                     messages = after,
+                    isListed = true,
                 )
 
                 // In the order the epochs come in, the last the group's.

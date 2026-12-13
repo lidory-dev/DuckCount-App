@@ -935,6 +935,44 @@ class GroupKeyAlertTest {
         }
 
     /**
+     * Carol took Bob's update before version 6 recorded its message, and Alice's removal of Bob
+     * reverts it: the proxy in front of the server, redeployed, answers Carol's request for the
+     * links with a `404`, though the server still lists the group to her. Her pass fails, the
+     * replacement left unacknowledged and the group held, and the next one tells it by the links.
+     */
+    @Test
+    fun `a replacement whose links the proxy answers 404 to a member still listed is told by the next pass`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            bobDevice.renew()
+            aliceDevice.sync()
+            carolDevice.sync()
+
+            carolDevice.keys[2L] = carolDevice.keys.getValue(2L).takenUnknowingly()
+
+            assertEquals(Result.Success(Unit), aliceDevice.reject())
+
+            val replacement = server.messagesTo(CAROL).single()
+            val carolGroup = assertNotNull(carolDevice.group().mlsGroupId)
+
+            carolDevice.linksAnswerNotFound = true
+
+            assertEquals(GroupSyncError.Network(NetworkError.NOT_FOUND), carolDevice.sync().failure)
+            assertEquals(listOf(replacement.uuid), server.messagesTo(CAROL).map { it.uuid })
+            assertContentEquals(carolGroup, carolDevice.group().mlsGroupId)
+            assertEquals(2L, carolDevice.group().keyGeneration)
+            assertTrue(CAROL !in server.requests)
+
+            carolDevice.linksAnswerNotFound = false
+
+            assertNull(carolDevice.sync().failure)
+            assertNull(carolDevice.group().mlsGroupId)
+            assertEquals(FIRST_KEY_GENERATION, carolDevice.group().keyGeneration)
+            assertTrue(CAROL in server.requests)
+        }
+
+    /**
      * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], under the key of
      * [daveClient], apart from her device's sync, his device standing nowhere.
      */
@@ -1298,6 +1336,12 @@ class GroupKeyAlertTest {
         /** Whether the server takes no acknowledgement, which goes as a request whose answer is lost. */
         var losesAcknowledgements = false
 
+        /**
+         * Whether the proxy in front of the server answers the group sync's requests for the links
+         * with a `404`, as it does while the server is redeployed.
+         */
+        var linksAnswerNotFound = false
+
         /** Whether the vault refuses the pin a key-change alert's settling replaces there. */
         var vaultRefuses = false
 
@@ -1453,7 +1497,9 @@ class GroupKeyAlertTest {
                 }
             },
             leave = { error("Nobody declines anything here.") },
-            keyLinks = { groupUuid -> serverOf(groupUuid).links(userUuid = userUuid) },
+            keyLinks = { groupUuid ->
+                if (linksAnswerNotFound) Result.Error(NetworkError.NOT_FOUND) else serverOf(groupUuid).links(userUuid = userUuid)
+            },
             isUnblockedContact = { true },
             client = { Result.Success(client) },
             save = { group, groupMembers, groupKeys, groupSignatureKeys ->
