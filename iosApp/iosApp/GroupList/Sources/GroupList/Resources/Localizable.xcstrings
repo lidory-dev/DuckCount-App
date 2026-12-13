@@ -1767,6 +1767,16 @@
         }
       }
     },
+    "Your backup couldn’t be updated, so nothing changed. Please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre sauvegarde n’a pas pu être mise à jour, donc rien n’a changé. Réessayez"
+          }
+        }
+      }
+    },
     "Your phone already trusts this key for %@: you verified it before. There’s nothing more to compare." : {
       "localizations" : {
         "fr" : {
@@ -1783,16 +1793,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre téléphone a demandé les informations du groupe au téléphone d’un autre membre. Revérifiez dans un instant."
-          }
-        }
-      }
-    },
-    "Your phone now trusts this key, but your backup couldn’t be updated. Please try again" : {
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre téléphone fait maintenant confiance à cette clé, mais votre sauvegarde n’a pas pu être mise à jour. Réessayez"
           }
         }
       }

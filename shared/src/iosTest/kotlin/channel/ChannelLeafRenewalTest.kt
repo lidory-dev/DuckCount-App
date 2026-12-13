@@ -2,6 +2,7 @@ package channel
 
 import androidx.room.Room
 import authenticationUtils.SessionExpiry
+import contact.ContactSyncError
 import androidx.sqlite.driver.NativeSQLiteDriver
 import database.AppDatabase
 import database.data.local.entity.ChannelKeyAlertEntity
@@ -50,6 +51,7 @@ import util.NetworkError
 import util.Result
 import util.nowEpochMilliseconds
 import vault.VaultApi
+import vault.VaultError
 import vault.VaultRepository
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -1168,6 +1170,33 @@ class ChannelLeafRenewalTest {
         assertTrue("Alice's profile key" in bobDevice.offered)
     }
 
+    /**
+     * The vault refuses the pin Alice's confirmation of Bob's key replaces there first: nothing
+     * changed, her phone pinning Mallory's key still, and the alert holding his messages stays.
+     */
+    @Test
+    fun `a peer's key whose backup could not be updated is not pinned`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        aliceDevice.vaultRefuses = true
+
+        val refused = assertIs<Result.Error<KeyAlertError>>(
+            aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber),
+        )
+
+        assertIs<KeyAlertError.Contacts>(refused.error)
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNotNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+        assertEquals(found, aliceDevice.keyToVerify())
+    }
+
     /** Alice found Bob's key not genuine: the pin stays, the channel goes, and Bob is blocked. */
     @Test
     fun `a peer's key found not genuine has the channel deleted and the peer blocked`() = runBlocking<Unit> {
@@ -1421,6 +1450,9 @@ class ChannelLeafRenewalTest {
             recordKeyAlert = database.keyAlertDao::recordChannelAlert,
         )
 
+        /** Whether the vault refuses the pin a key-change alert's settling replaces there. */
+        var vaultRefuses = false
+
         /** What sends the peer a message, as any direct message goes, in the channel stored. */
         val sender = DirectMessageSender(
             ensureChannel = { peerUuid ->
@@ -1457,7 +1489,9 @@ class ChannelLeafRenewalTest {
 
                 Result.Success(cleared)
             },
-            repinInVault = { _, _, _ -> Result.Success(Unit) },
+            repinInVault = { _, _, _ ->
+                if (vaultRefuses) Result.Error(ContactSyncError.Vault(VaultError.Network(NetworkError.UNREACHABLE))) else Result.Success(Unit)
+            },
             forget = channels::forget,
             block = { database.identityConflictDao.insert(IdentityConflictEntity(peerUuid = it)) },
         )

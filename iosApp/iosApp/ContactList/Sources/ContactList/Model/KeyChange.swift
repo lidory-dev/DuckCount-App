@@ -28,7 +28,7 @@ public enum KeyChangeFailure: Error, Hashable, Sendable {
     case noInternet
     case serverUnreachable
 
-    /// The phone trusts the key, and the backup is left to update: confirming again finishes it.
+    /// The backup could not be updated, so nothing changed: the user confirms again.
     case backup
 
     /// The key changed since its digits were shown.
@@ -46,7 +46,7 @@ extension KeyChangeFailure {
         case .serverUnreachable:
             String(localized: "The server couldn’t be reached, please try again", bundle: .module)
         case .backup:
-            String(localized: "Your phone now trusts this key, but your backup couldn’t be updated. Please try again", bundle: .module)
+            String(localized: "Your backup couldn’t be updated, so nothing changed. Please try again", bundle: .module)
         case .keyChanged:
             String(localized: "The key changed again. Compare the new digits", bundle: .module)
         case .unknown:

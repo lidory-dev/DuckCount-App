@@ -791,6 +791,16 @@
         }
       }
     },
+    "Your backup couldn’t be updated, so nothing changed. Please try again" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre sauvegarde n’a pas pu être mise à jour, donc rien n’a changé. Réessayez"
+          }
+        }
+      }
+    },
     "Your contacts need a username to add you, and you need one to add them.\n\nReserve yours to start building your contact list." : {
       "localizations" : {
         "fr" : {
@@ -817,16 +827,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre téléphone fait déjà confiance à cette clé pour %@ : vous l’avez déjà vérifiée. Il n’y a plus rien à comparer."
-          }
-        }
-      }
-    },
-    "Your phone now trusts this key, but your backup couldn’t be updated. Please try again" : {
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre téléphone fait maintenant confiance à cette clé, mais votre sauvegarde n’a pas pu être mise à jour. Réessayez"
           }
         }
       }

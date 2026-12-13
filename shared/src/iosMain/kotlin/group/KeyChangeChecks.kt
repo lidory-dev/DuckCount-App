@@ -30,7 +30,7 @@ enum class KeyChangeFailure {
     NO_INTERNET,
     SERVER_UNREACHABLE,
 
-    /** The device trusts the key, and the vault's copy of the pin is left to write: confirming again finishes it. */
+    /** The vault's copy of the pin could not be replaced, so nothing changed: the user confirms again. */
     BACKUP,
 
     /** The key changed since its digits were shown. */

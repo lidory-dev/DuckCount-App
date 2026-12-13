@@ -30,8 +30,9 @@ fun EmptyResult<KeyAlertError>.toKeyChangeOutcome(isOnline: Boolean): KeyChangeO
 
 /**
  * Why a key-change alert could not be read or settled, in a sentence: the network, the vault's pin
- * left to write, the key changed since its digits were shown, or else something the user can do
- * nothing about but try again. An alert settled already reads as that, the screen going with it.
+ * not replaced, which changed nothing, the key changed since its digits were shown, or else
+ * something the user can do nothing about but try again. An alert settled already reads as that,
+ * the screen going with it.
  */
 @StringRes
 private fun KeyAlertError.messageRes(isOnline: Boolean): Int = when (this) {

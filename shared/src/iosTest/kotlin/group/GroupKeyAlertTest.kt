@@ -1,5 +1,6 @@
 package group
 
+import contact.ContactSyncError
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
@@ -26,6 +27,7 @@ import util.EmptyResult
 import util.NetworkError
 import util.Result
 import vault.MemberProfileBook
+import vault.VaultError
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -241,6 +243,31 @@ class GroupKeyAlertTest {
         assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
         assertNotNull(aliceDevice.alerts[GROUP])
         assertNotNull(aliceDevice.group().mlsGroupId)
+    }
+
+    /**
+     * The vault refuses the pin Alice's confirmation of Bob's key replaces there first: nothing
+     * changed, her phone pinning Mallory's key still, and the alert stays, with digits to compare.
+     */
+    @Test
+    fun `a key whose backup could not be updated is not pinned`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        aliceDevice.vaultRefuses = true
+
+        val refused = assertIs<Result.Error<KeyAlertError>>(aliceDevice.confirm(safetyNumber = found.safetyNumber))
+
+        assertIs<KeyAlertError.Contacts>(refused.error)
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertTrue(aliceDevice.repinned.isEmpty())
+        assertNotNull(aliceDevice.alerts[GROUP])
+        assertNotNull(aliceDevice.group().mlsGroupId)
+        assertEquals(found, aliceDevice.keyToVerify())
     }
 
     /**
@@ -1030,6 +1057,9 @@ class GroupKeyAlertTest {
         /** Whether the server takes no acknowledgement, which goes as a request whose answer is lost. */
         var losesAcknowledgements = false
 
+        /** Whether the vault refuses the pin a key-change alert's settling replaces there. */
+        var vaultRefuses = false
+
         /** Whether the device locks, once, as a key-change alert's settling keeps the rejoin floor. */
         var locksAsFloorIsKept = false
 
@@ -1288,8 +1318,12 @@ class GroupKeyAlertTest {
                 Result.Success(cleared)
             },
             repinInVault = { peerUuid, cleared, pinned ->
-                vaultRepins += Triple(peerUuid, cleared, pinned)
-                Result.Success(Unit)
+                if (vaultRefuses) {
+                    Result.Error(ContactSyncError.Vault(VaultError.Network(NetworkError.UNREACHABLE)))
+                } else {
+                    vaultRepins += Triple(peerUuid, cleared, pinned)
+                    Result.Success(Unit)
+                }
             },
             listGroups = { Result.Success(listing()) },
             listGroupInfos = { groupUuid -> serverOf(groupUuid).groupInfos(userUuid = userUuid) },

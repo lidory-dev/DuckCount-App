@@ -103,8 +103,8 @@ sealed interface KeyAlertError : Error {
     data class Network(val error: NetworkError) : KeyAlertError
 
     /**
-     * The vault's copy of the pin could not be replaced: the device pins the key already, and the
-     * alert stays, for the user to confirm again, which finishes it.
+     * The vault's copy of the pin could not be replaced, which is written first: nothing changed,
+     * the device pinning the key it did, and the alert stays, for the user to confirm again.
      */
     data class Contacts(val error: ContactSyncError) : KeyAlertError
 
