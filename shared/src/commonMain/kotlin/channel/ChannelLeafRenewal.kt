@@ -136,10 +136,11 @@ class ChannelLeafRenewal internal constructor(
      * One no longer pending in its group, or whose group is gone, is dropped unsent: applied or
      * discarded already, by a process that stopped before dropping it, or deleted with its channel.
      * One whose resend was answered a plain `404` is not sent before its wait is over, see
-     * [PendingChannelUpdateEntity.resendAt], its peer held, and the sync booked for then. Over what
-     * the user may send everybody, the others are left unsent, and their peers held, until the limit
-     * lifts. A server that takes no Commit to a channel yet still answers the resend of one it stored
-     * before as stored, so each of the others is still sent.
+     * [PendingChannelUpdateEntity.resendAt], its peer held, and the sync booked for then; a wait
+     * left longer than any it is given, see [notFoundResendWait], is a clock set back, and counts
+     * as over. Over what the user may send everybody, the others are left unsent, and their peers
+     * held, until the limit lifts. A server that takes no Commit to a channel yet still answers the
+     * resend of one it stored before as stored, so each of the others is still sent.
      */
     internal suspend fun resendPending(): ChannelUpdatePass {
         val now = now()
@@ -178,7 +179,7 @@ class ChannelLeafRenewal internal constructor(
 
             val resendAt = update.resendAt
 
-            if (resendAt != null && resendAt > now) {
+            if (resendAt != null && resendAt - now in 1..LEAF_RENEWAL_BACKOFF.inWholeMilliseconds) {
                 pass.held += update.peerUuid
 
                 resendScheduler.resendAfter(seconds = (resendAt - now + 999) / 1000)

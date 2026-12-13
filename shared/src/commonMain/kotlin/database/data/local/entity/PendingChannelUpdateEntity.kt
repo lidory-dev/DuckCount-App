@@ -37,7 +37,7 @@ class PendingChannelUpdateEntity(
     /**
      * When it is next sent again, in milliseconds since the epoch, once a resend of it was answered a
      * plain `404`, which says nothing of an earlier send, see `channel.notFoundResendWait`; null to
-     * send it again at the next sync.
+     * send it again at the next sync, as when it lies further ahead than any wait, the clock set back.
      */
     val resendAt: Long? = null,
 

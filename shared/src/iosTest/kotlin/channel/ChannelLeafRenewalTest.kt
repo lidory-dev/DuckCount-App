@@ -488,6 +488,48 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * Alice's update is held for ten minutes once its resend was answered a plain `404`, then her
+     * clock is set back a month: a wait that long is none her device gave, so the update is sent
+     * again at the next sync, applied once the server answers it as stored, and Bob's message read,
+     * rather than both held for a month.
+     */
+    @Test
+    fun `an update held after a plain 404 goes again once the clock is set back`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+        server.losesAnswersTo = ALICE
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+        assertIs<Result.Success<Unit>>(bobDevice.sync())
+
+        val bobsMessage = bobDevice.send(text = "after Alice's update")
+
+        server.losesAnswersTo = null
+        server.answersNotFoundTo = ALICE
+
+        assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+        assertEquals(
+            now + 10.minutes.inWholeMilliseconds,
+            aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB)?.resendAt,
+        )
+
+        val tries = server.triesFrom(ALICE)
+
+        server.answersNotFoundTo = null
+        now -= 30.days.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(tries + 1, server.triesFrom(ALICE))
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+        assertEquals(listOf("after Alice's update"), aliceDevice.offered)
+        assertTrue(bobsMessage.uuid in aliceDevice.acknowledged)
+    }
+
+    /**
      * Alice's update, as it first goes out, is answered a plain `404`, a peer the server knows nothing
      * of or anything on the way, which nothing earlier can have been stored behind: it is dropped,
      * nothing is reported, and that channel's renewal waits a day, while her channel to Carol is
