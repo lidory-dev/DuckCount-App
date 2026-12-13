@@ -132,8 +132,9 @@ class DirectChannelRepository(
 
     /**
      * Records that a message from [peerUuid] was read in [mlsGroupId], which is the only
-     * proof this device gets of anything about the other side's state, see [readIn]: sent, or
-     * taken, at [epoch] of it, which they were at then, see [DirectChannelEntity.peerEpoch].
+     * proof this device gets of anything about the other side's state, see [readIn]: sent at
+     * [epoch] of it, which they were at then, or their update leading to [epoch], which they may
+     * not have applied yet, see [DirectChannelEntity.peerEpoch].
      */
     suspend fun noteReadIn(client: MlsClient, peerUuid: String, mlsGroupId: ByteArray, epoch: Long) =
         withPeerLock(peerUuid = peerUuid) {

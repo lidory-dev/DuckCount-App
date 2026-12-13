@@ -51,8 +51,11 @@ internal fun notFoundResendWait(notFoundResends: Int): Duration =
 /**
  * How many epochs past the latest one the peer was read at, see [DirectChannelEntity.peerEpoch],
  * the user's updates may take a channel. The peer goes on sending in the epoch they are at until
- * they read the next update, and the library keeps the three epochs before the one a group is in:
- * what they send from where they were read still opens, with one epoch to spare.
+ * they read the next update, and the library keeps the three epochs before the one a group is in.
+ * Read off an update of theirs, that epoch is the one their Commit leads to, which they may not
+ * have applied yet, its answer lost, sending meanwhile in the epoch before: the user is then three
+ * epochs past where they send, exactly what the library keeps, with none to spare. Never to be
+ * raised.
  */
 internal const val MAX_EPOCHS_AHEAD_OF_PEER = 2
 

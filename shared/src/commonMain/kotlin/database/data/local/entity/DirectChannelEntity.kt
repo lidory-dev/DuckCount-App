@@ -111,9 +111,12 @@ class DirectChannelEntity(
 
     /**
      * The latest epoch of [mlsGroupId] the peer was read at, see
-     * `channel.DirectChannelRepository.noteReadIn`: they processed every Commit up to it. Null until
-     * anything of theirs is read in the group once it is recorded, but for an update of the user's
-     * applied before, which takes them to be at the epoch it was built in.
+     * `channel.DirectChannelRepository.noteReadIn`: a message of theirs sent in it, or an update of
+     * theirs leading to it. They processed every Commit leading to it but that update, which they
+     * apply only once the server's answer reaches them: one whose answer was lost waits for its
+     * resend, and they send meanwhile in the epoch before. Null until anything of theirs is read in
+     * the group once it is recorded, but for an update of the user's applied before, which takes them
+     * to be at the epoch it was built in.
      *
      * What holds the user's updates to a couple of epochs ahead of the peer, see
      * `channel.MAX_EPOCHS_AHEAD_OF_PEER`: the peer goes on sending in the epoch they are in until

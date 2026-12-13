@@ -200,6 +200,52 @@ class ChannelLeafRenewalTest {
     }
 
     /**
+     * Bob's update is stored, its answer lost: his device keeps it, and goes on sending in the epoch
+     * before it. Alice takes it, and her updates then take the channel two epochs past it, three
+     * past where Bob sends, and no further: what he sends still opens, the library keeping exactly
+     * the three epochs before the one a group is in. Once his update is answered, the two are in step.
+     */
+    @Test
+    fun `the user's updates go no further than what a peer whose update is unanswered sends opens in`() =
+        runBlocking<Unit> {
+            aliceDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+            bobDevice.holdChannel(dueAt = now)
+
+            server.losesAnswersTo = BOB
+
+            assertIs<Result.Error<DirectMessageSyncError>>(bobDevice.sync())
+            assertTrue(bob.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+            assertEquals(firstEpoch + 1, aliceDevice.channel().peerEpoch)
+
+            repeat(3) {
+                aliceDevice.dueAt(now)
+
+                assertIs<Result.Success<Unit>>(aliceDevice.sync())
+            }
+
+            assertEquals(2, server.commits().count { it.sender == ALICE })
+            assertEquals(firstEpoch + 1 + MAX_EPOCHS_AHEAD_OF_PEER, alice.rosterOf(mlsGroupId = channel).epoch)
+            assertEquals(firstEpoch, bob.rosterOf(mlsGroupId = channel).epoch)
+
+            bobDevice.send(text = "before my update is answered")
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+            assertEquals(listOf("before my update is answered"), aliceDevice.offered)
+
+            server.losesAnswersTo = null
+
+            assertIs<Result.Success<Unit>>(bobDevice.sync())
+            assertEquals(firstEpoch + 3, bob.rosterOf(mlsGroupId = channel).epoch)
+
+            aliceDevice.send(text = "in step")
+
+            assertIs<Result.Success<Unit>>(bobDevice.sync())
+            assertEquals(listOf("in step"), bobDevice.offered)
+        }
+
+    /**
      * Bob's update reaches the server as Alice's is on its way, after she read what waited for her:
      * hers is refused for its epoch, dropped, and his read, then hers made once more over it.
      */

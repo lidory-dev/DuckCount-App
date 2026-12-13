@@ -36,9 +36,9 @@ internal sealed interface ChannelMessageReading {
 
     /**
      * The peer's update of their own leaf, taken: [committerUserUuid] renewed it, which took the
-     * group, and them, to [epoch]. Whether a key is pinned for them, [isCommitterPinned]: the update
-     * is refused when another one is, so a pin is theirs. Nothing else to act on, the channel holding
-     * the same two members.
+     * group to [epoch], and takes them there once they apply it, which a lost answer puts off. Whether
+     * a key is pinned for them, [isCommitterPinned]: the update is refused when another one is, so a
+     * pin is theirs. Nothing else to act on, the channel holding the same two members.
      */
     class Update(
         val committerUserUuid: String,
