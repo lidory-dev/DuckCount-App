@@ -661,9 +661,9 @@ internal fun postAnswerOf(error: NetworkError): GroupPostAnswer =
  * /groups/{group_uuid}/commits/update`: every route that stores a Commit.
  *
  * The server writes nothing unless it takes the whole change, so every refusal is final for that
- * request, and only [Failed] leaves open whether that request stored it. None tells anything of an
- * earlier send of the change whose answer was lost, which may still be stored after it, see
- * [GroupMembershipSender].
+ * request, and only [Failed] leaves open whether that request stored it. Neither [RateLimited] nor
+ * [Failed], a `404` among them, tells anything of an earlier send of the change whose answer was
+ * lost, which may still be stored after it, see [GroupMembershipSender].
  */
 sealed interface GroupMembershipAnswer {
 
