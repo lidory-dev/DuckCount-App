@@ -59,6 +59,10 @@ internal const val MAX_EPOCHS_AHEAD_OF_PEER = 2
  *   read, see [DirectMessageSync], before the update is made once more over it;
  * - refused for the limit, or before anything was stored, it is discarded, and due again once the
  *   limit lifts, or a day on, see [LEAF_RENEWAL_BACKOFF];
+ * - refused by a server that takes no Commit to a channel yet, see [ChannelCommitAnswer.Closed], it
+ *   is discarded, and no update is made in any channel until a day on, every renewal due sooner
+ *   pushed back to then, see [deferRenewals], so that one sync a day asks, whatever the number of
+ *   channels;
  * - unanswered, it is kept, see [PendingChannelUpdateEntity], and sent again, byte for byte, until
  *   the server says: it answers a resend of the very Commit it stored as it answered the first.
  *   Nothing its peer sent is read meanwhile, see [ChannelUpdatePass.held]: once they took it, they
@@ -110,6 +114,9 @@ class ChannelLeafRenewal internal constructor(
      *
      * One no longer pending in its group, or whose group is gone, is dropped unsent: applied or
      * discarded already, by a process that stopped before dropping it, or deleted with its channel.
+     * Over what the user may send everybody, the others are left unsent, and their peers held, until
+     * the limit lifts. A server that takes no Commit to a channel yet still answers the resend of one
+     * it stored before as stored, so each of the others is still sent.
      */
     internal suspend fun resendPending(): ChannelUpdatePass {
         val pending = directChannelDao.getPendingUpdates()
@@ -147,8 +154,9 @@ class ChannelLeafRenewal internal constructor(
 
             val answer = sendUpdate(update.peerUuid, update.mlsGroupId, update.commitMessage)
 
-            // Over what the user may send everybody: the others wait for it to lift, unanswered.
-            if (!settle(client = client, update = update, answer = answer, isRetry = false, pass = pass)) {
+            val sendable = settle(client = client, update = update, answer = answer, isRetry = false, pass = pass)
+
+            if (sendable == Sendable.NOTHING) {
                 pending.drop(index + 1).forEach { pass.held += it.peerUuid }
 
                 break
@@ -164,6 +172,9 @@ class ChannelLeafRenewal internal constructor(
      * [retrying] names the peers whose update was refused for its epoch earlier in the pass, the
      * only ones renewed then, once their update was read: refused so again, theirs is left for a
      * day, the channel being past what this device can follow.
+     *
+     * Over what the user may send everybody, or refused by a server that takes no Commit to a channel
+     * yet, see [ChannelCommitAnswer.Closed], no other channel is renewed in the pass.
      *
      * A channel held before this device kept track is given a moment within a period, see
      * [firstLeafRenewalAfter], so that no sync renews every channel at once. The next sync is booked
@@ -209,9 +220,9 @@ class ChannelLeafRenewal internal constructor(
 
             val answer = sendUpdate(update.peerUuid, update.mlsGroupId, update.commitMessage)
 
-            val isGoingOn = settle(client = client, update = update, answer = answer, isRetry = retrying != null, pass = pass)
+            val sendable = settle(client = client, update = update, answer = answer, isRetry = retrying != null, pass = pass)
 
-            if (!isGoingOn) break
+            if (sendable != Sendable.ANY) break
         }
 
         directChannelDao.getHeld()
@@ -272,9 +283,8 @@ class ChannelLeafRenewal internal constructor(
 
     /**
      * Acts on what the server answered [update], see [ChannelLeafRenewal], noting in [pass] what
-     * the pass is to make of it, and says whether to go on sending: not past what the user may send
-     * everybody. [isRetry] is whether it was made once more over the peer's update earlier in the
-     * pass, see [renewDue].
+     * the pass is to make of it, and says what the pass may still send, see [Sendable]. [isRetry] is
+     * whether it was made once more over the peer's update earlier in the pass, see [renewDue].
      *
      * The user's storage failing as the Commit is applied or discarded keeps it, as unanswered: the
      * server answers it alike when it is sent again.
@@ -285,7 +295,7 @@ class ChannelLeafRenewal internal constructor(
         answer: ChannelCommitAnswer,
         isRetry: Boolean,
         pass: PassBuilder,
-    ): Boolean {
+    ): Sendable {
         val peerUuid = update.peerUuid
 
         when (answer) {
@@ -300,14 +310,14 @@ class ChannelLeafRenewal internal constructor(
                         directChannelDao.deletePendingUpdate(peerUuid = peerUuid)
                     }
 
-                    return true
+                    return Sendable.ANY
                 }
 
                 directChannelDao.takeAppliedUpdate(update = update, dueAt = nextLeafRenewalAfter(now = now()))
             }
 
             ChannelCommitAnswer.Taken -> {
-                if (!discard(client = client, update = update, pass = pass)) return true
+                if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
 
                 directChannelDao.dropUpdate(update = update, dueAt = if (isRetry) backedOff() else null)
 
@@ -315,23 +325,35 @@ class ChannelLeafRenewal internal constructor(
             }
 
             is ChannelCommitAnswer.RateLimited -> {
-                if (!discard(client = client, update = update, pass = pass)) return true
+                if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
 
                 directChannelDao.dropUpdate(update = update, dueAt = now() + answer.retryAfterSeconds * 1000)
 
                 resendScheduler.resendAfter(seconds = answer.retryAfterSeconds)
 
-                return answer.scope != MessageLimitScope.SENDER
+                if (answer.scope == MessageLimitScope.SENDER) return Sendable.NOTHING
             }
 
             ChannelCommitAnswer.RecipientDeleted -> {
-                if (!discard(client = client, update = update, pass = pass)) return true
+                if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
 
                 directChannelDao.dropUpdate(update = update, dueAt = backedOff())
             }
 
+            ChannelCommitAnswer.Closed -> {
+                if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
+
+                val until = backedOff()
+
+                directChannelDao.dropUpdate(update = update, dueAt = until)
+
+                deferRenewals(until = until)
+
+                return Sendable.RESENDS
+            }
+
             is ChannelCommitAnswer.Refused -> {
-                if (!discard(client = client, update = update, pass = pass)) return true
+                if (!discard(client = client, update = update, pass = pass)) return Sendable.ANY
 
                 directChannelDao.dropUpdate(update = update, dueAt = backedOff())
 
@@ -348,7 +370,28 @@ class ChannelLeafRenewal internal constructor(
             }
         }
 
-        return true
+        return Sendable.ANY
+    }
+
+    /**
+     * Pushes the renewal of the user's leaf in every channel holding a group back to [until],
+     * wherever it is due sooner, see [ChannelCommitAnswer.Closed]: a server that takes no Commit to a
+     * channel yet answers each the same, and one sync then asks for them all. One with no due time
+     * yet is given its first, see [firstLeafRenewalAfter], no sooner than that.
+     */
+    private suspend fun deferRenewals(until: Long) {
+        for (channel in directChannelDao.getHeld()) {
+            val mlsGroupId = channel.mlsGroupId ?: continue
+            val dueAt = channel.leafRenewalDueAt
+
+            val deferred = when {
+                dueAt == null -> maxOf(firstLeafRenewalAfter(now = now()), until)
+                dueAt < until -> until
+                else -> continue
+            }
+
+            directChannelDao.setLeafRenewalDueAt(peerUuid = channel.peerUuid, mlsGroupId = mlsGroupId, dueAt = deferred)
+        }
     }
 
     /**
@@ -371,6 +414,22 @@ class ChannelLeafRenewal internal constructor(
 
     /** When an update refused, or one the library would not build, is due again. */
     private fun backedOff(): Long = now() + LEAF_RENEWAL_BACKOFF.inWholeMilliseconds
+}
+
+/** What a pass may still send once the server answered an update, see [ChannelLeafRenewal]. */
+private enum class Sendable {
+    /** Anything. */
+    ANY,
+
+    /** Nothing: over what the user may send everybody, see [MessageLimitScope.SENDER]. */
+    NOTHING,
+
+    /**
+     * Only updates sent before, which the server answers as stored if it stored them, see
+     * [ChannelCommitAnswer.Stored]: it takes no new Commit to a channel yet, see
+     * [ChannelCommitAnswer.Closed].
+     */
+    RESENDS,
 }
 
 /** What renewing the user's leaf in their channels came to in a pass, see [ChannelLeafRenewal]. */

@@ -23,9 +23,10 @@ internal val LEAF_RENEWAL_JITTER: Duration = 1.days
 
 /**
  * How long a renewal waits once the server or the library refused it, and every renewal once the
- * server answered one `404` as it first went out, a server that takes no update yet, see
- * [GroupApi.selfUpdate], or a peer it knows nothing of in a channel: one sync a day asks then,
- * whatever the number of groups. A catch-up waits less, see [CATCH_UP_NOT_FOUND_HOLD].
+ * server said it takes no update yet: a group's answered `404` as it first went out, see
+ * [GroupApi.selfUpdate], or a channel's answered the `404` of
+ * [database.data.remote.ChannelCommitAnswer.Closed]. One sync a day asks then, whatever the number
+ * of groups or channels. A catch-up waits less, see [CATCH_UP_NOT_FOUND_HOLD].
  */
 internal val LEAF_RENEWAL_BACKOFF: Duration = 1.days
 

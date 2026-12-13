@@ -101,7 +101,8 @@ class DirectChannelEntity(
      * built here or joined from a one-time key package; at once for one joined from the user's
      * last-resort key package, which outlives the join; within a period for one held before and
      * recorded again. Set a period on again by every update of theirs the server stores, and
-     * pushed back by one it refused.
+     * pushed back by one it refused, in every channel at once by a server that takes no Commit to a
+     * channel yet.
      *
      * Null for a channel this device held before it kept track, which its next sync gives a moment
      * within the period, and while there is no group.

@@ -53,11 +53,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private const val ALICE = "11111111-1111-1111-1111-111111111111"
 private const val BOB = "22222222-2222-2222-2222-222222222222"
+private const val CAROL = "33333333-3333-3333-3333-333333333333"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
@@ -450,6 +452,100 @@ class ChannelLeafRenewalTest {
         assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
     }
 
+    /**
+     * A server that takes no Commit to a channel yet refuses Alice's update, due in her channels to
+     * Bob and to Carol both: it is dropped, nothing is reported, and no update goes to anybody until a
+     * day on, one sync booked for then. Once the server takes them, both go.
+     */
+    @Test
+    fun `an update refused by a server taking no channel Commit has every channel wait a day`() = runBlocking<Unit> {
+        val toCarol = channelWithCarol()
+
+        aliceDevice.holdChannel(dueAt = now)
+        aliceDevice.holdChannelTo(peerUuid = CAROL, mlsGroupId = toCarol, dueAt = now)
+
+        server.takesNoCommits = true
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(listOf<ChannelCommitAnswer>(ChannelCommitAnswer.Closed), server.answersTo(ALICE))
+        assertTrue(server.commits().isEmpty())
+        assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+        assertFalse(alice.rosterOf(mlsGroupId = toCarol).hasPendingCommit)
+        assertTrue(aliceDevice.database.directChannelDao.getPendingUpdates().isEmpty())
+
+        val dayOn = now + 1.days.inWholeMilliseconds
+
+        assertEquals(dayOn, aliceDevice.channel().leafRenewalDueAt)
+        assertEquals(dayOn, aliceDevice.channelTo(peerUuid = CAROL).leafRenewalDueAt)
+        assertEquals(listOf(1.days.inWholeSeconds), aliceDevice.booked.seconds)
+
+        now += 1.hours.inWholeMilliseconds
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(1, server.answersTo(ALICE).size)
+
+        server.takesNoCommits = false
+        now = dayOn
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertEquals(setOf(BOB, CAROL), server.commits().map { it.recipient }.toSet())
+        assertEquals(firstEpoch + 1, alice.rosterOf(mlsGroupId = channel).epoch)
+        assertFalse(alice.rosterOf(mlsGroupId = toCarol).hasPendingCommit)
+        assertRenewedAt(aliceDevice.channelTo(peerUuid = CAROL), renewedAt = now)
+    }
+
+    /**
+     * The server took no Commit to a channel as Alice's update first went out, its answer lost: sent
+     * again, it is refused alike, which says the first was not stored either. It is dropped, every
+     * channel waits a day, and what Bob sent meanwhile is read in the same pass.
+     */
+    @Test
+    fun `an update a server taking no channel Commit refused unheard is dropped as it is sent again`() =
+        runBlocking<Unit> {
+            aliceDevice.holdChannel(dueAt = now)
+            bobDevice.holdChannel(dueAt = now + 3.days.inWholeMilliseconds)
+
+            server.takesNoCommits = true
+            server.losesAnswersTo = ALICE
+
+            assertIs<Result.Error<DirectMessageSyncError>>(aliceDevice.sync())
+            assertTrue(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+
+            bobDevice.send(text = "while Alice waits")
+
+            server.losesAnswersTo = null
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(
+                listOf<ChannelCommitAnswer>(ChannelCommitAnswer.Closed, ChannelCommitAnswer.Closed),
+                server.answersTo(ALICE),
+            )
+            assertTrue(server.commits().isEmpty())
+            assertFalse(alice.rosterOf(mlsGroupId = channel).hasPendingCommit)
+            assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
+            assertNull(aliceDevice.database.directChannelDao.getPendingUpdate(peerUuid = BOB))
+            assertEquals(now + 1.days.inWholeMilliseconds, aliceDevice.channel().leafRenewalDueAt)
+            assertEquals(listOf("while Alice waits"), aliceDevice.offered)
+            assertEquals(1.days.inWholeSeconds, aliceDevice.booked.seconds.last())
+        }
+
+    /**
+     * Has Alice build a channel with Carol from a key package of hers, and Carol join it from the
+     * Welcome, pinning each other, and returns its id.
+     */
+    private suspend fun channelWithCarol(): ByteArray {
+        val carol = MlsClient(userUuid = CAROL, secret = ByteArray(32) { 3 }, store = InMemoryMlsStore())
+        val created = alice.createGroupWith(invitee = carol.inviteeKeyPackage())
+
+        carol.joinGroupFrom(welcome = created.welcome, peerUuid = ALICE, pinPeer = true)
+
+        return created.mlsGroupId
+    }
+
     /** A channel held before renewals were kept track of is given a moment within a period, and nothing goes yet. */
     @Test
     fun `a channel held before is given its first renewal within a period`() = runBlocking<Unit> {
@@ -546,7 +642,13 @@ class ChannelLeafRenewalTest {
     }
 
     /** A message the server stored, as it was posted. */
-    private class Stored(val uuid: String, val sender: String, val mlsGroupId: ByteArray, val message: ByteArray)
+    private class Stored(
+        val uuid: String,
+        val sender: String,
+        val recipient: String,
+        val mlsGroupId: ByteArray,
+        val message: ByteArray,
+    )
 
     /**
      * The server: one inbox per user, and one Commit per channel and epoch, read from the Commit's
@@ -566,6 +668,12 @@ class ChannelLeafRenewalTest {
 
         /** The refusal every Commit gets, before anything is stored, while set. */
         var rateLimited: ChannelCommitAnswer.RateLimited? = null
+
+        /**
+         * Whether the server takes no Commit to a channel, see [ChannelCommitAnswer.Closed]: a resend
+         * of one it stored is still answered as stored, and one for an epoch another took as taken.
+         */
+        var takesNoCommits = false
 
         /** Every channel Commit stored, in order. */
         fun commits(): List<Stored> = stored.filter { isChannelCommit(it.message) }
@@ -619,7 +727,7 @@ class ChannelLeafRenewalTest {
                 createdAt = "2027-01-15T08:00:00.000Z",
             )
 
-            return Stored(uuid = uuid, sender = sender, mlsGroupId = mlsGroupId, message = message)
+            return Stored(uuid = uuid, sender = sender, recipient = recipient, mlsGroupId = mlsGroupId, message = message)
                 .also { stored += it }
         }
 
@@ -638,6 +746,8 @@ class ChannelLeafRenewalTest {
             }
 
             if (claimed.any { checkNotNull(commitEpochOf(it.message)) > epoch }) return ChannelCommitAnswer.Taken
+
+            if (takesNoCommits) return ChannelCommitAnswer.Closed
 
             deliver(sender, recipient, envelope.mlsGroupId, envelope.message)
 
@@ -742,10 +852,20 @@ class ChannelLeafRenewalTest {
 
         /** Records the channel to [peerUuid] in the shared group, due at [dueAt]. */
         suspend fun holdChannel(dueAt: Long?, pendingWelcome: ByteArray? = null) {
+            holdChannelTo(peerUuid = peerUuid, mlsGroupId = channel, dueAt = dueAt, pendingWelcome = pendingWelcome)
+        }
+
+        /** Records the channel to [peerUuid] in [mlsGroupId], due at [dueAt]. */
+        suspend fun holdChannelTo(
+            peerUuid: String,
+            mlsGroupId: ByteArray,
+            dueAt: Long?,
+            pendingWelcome: ByteArray? = null,
+        ) {
             database.directChannelDao.upsert(
                 DirectChannelEntity(
                     peerUuid = peerUuid,
-                    mlsGroupId = channel,
+                    mlsGroupId = mlsGroupId,
                     previousMlsGroupId = null,
                     olderMlsGroupId = null,
                     pendingWelcome = pendingWelcome,
@@ -760,7 +880,10 @@ class ChannelLeafRenewalTest {
             database.directChannelDao.setLeafRenewalDueAt(peerUuid = peerUuid, mlsGroupId = channel, dueAt = dueAt)
         }
 
-        suspend fun channel(): DirectChannelEntity = assertNotNull(database.directChannelDao.get(peerUuid = peerUuid))
+        suspend fun channel(): DirectChannelEntity = channelTo(peerUuid = peerUuid)
+
+        suspend fun channelTo(peerUuid: String): DirectChannelEntity =
+            assertNotNull(database.directChannelDao.get(peerUuid = peerUuid))
 
         /** Sends [text] to the peer in the channel, as any direct message goes. */
         suspend fun send(text: String): Stored {

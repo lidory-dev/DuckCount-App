@@ -6,10 +6,14 @@ import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import networking.CURSOR_QUERY
 import networking.DuckCountClient
 import networking.DuckCountRoutes
@@ -33,6 +37,11 @@ const val MAX_ACKNOWLEDGEMENT_BATCH = 100
  * [MessageLimitScope].
  */
 private const val RATE_LIMIT_SCOPE_HEADER = "X-Rate-Limit-Scope"
+
+/** What [ChannelCommitsStateResponse.channelCommits] reads while the server takes no Commit to a channel. */
+private const val CHANNEL_COMMITS_CLOSED = "closed"
+
+private val refusalJson = Json { ignoreUnknownKeys = true }
 
 /**
  * The longest [SendDirectMessageBody.ciphertext] sent within the 5 s every request gets, which
@@ -127,19 +136,8 @@ class DirectMessageApi(
         var refusal: ChannelCommitAnswer? = null
 
         val sent = post(body = body) { response ->
-            refusal = when (response.status) {
-                HttpStatusCode.Conflict -> ChannelCommitAnswer.Taken
-
-                else -> when (val refused = refusalOf(status = response.status, headers = response.headers)) {
-                    is SendDirectMessageError.RateLimited -> ChannelCommitAnswer.RateLimited(
-                        retryAfterSeconds = refused.retryAfterSeconds,
-                        scope = refused.scope,
-                    )
-
-                    SendDirectMessageError.RecipientDeleted -> ChannelCommitAnswer.RecipientDeleted
-
-                    is SendDirectMessageError.Network, null -> null
-                }
+            refusal = channelCommitRefusalOf(status = response.status, headers = response.headers) {
+                response.bodyAsText()
             }
         }
 
@@ -150,13 +148,16 @@ class DirectMessageApi(
     }
 
     /** Posts [body] to `POST /messages`, handing [read] the response as it comes back. */
-    private suspend fun post(body: SendDirectMessageBody, read: (HttpResponse) -> Unit): Result<Unit, NetworkError> =
+    private suspend fun post(
+        body: SendDirectMessageBody,
+        read: suspend (HttpResponse) -> Unit,
+    ): Result<Unit, NetworkError> =
         client.execute<Unit> {
             client.httpClient.post(urlString = DuckCountRoutes.Message.MESSAGES) {
                 sendTimeoutMillisOf(body = body)?.let { millis -> timeout { requestTimeoutMillis = millis } }
                 setBody(body)
                 contentType(ContentType.Application.Json)
-            }.also(read)
+            }.also { read(it) }
         }
 
     /**
@@ -200,7 +201,7 @@ sealed interface SendDirectMessageError : Error {
  * What `POST /messages` answered a Commit to a channel, see [DirectMessageApi.sendChannelCommit]:
  * the server reads its group and epoch from the Commit's cleartext header, and stores it only when it
  * recorded no Commit for the two users, that group and that epoch or a later one, whichever of them
- * sent it.
+ * sent it, and only while it takes Commits to channels, see [ChannelCommitAnswer.Closed].
  */
 sealed interface ChannelCommitAnswer {
 
@@ -224,9 +225,19 @@ sealed interface ChannelCommitAnswer {
     data object RecipientDeleted : ChannelCommitAnswer
 
     /**
+     * The JSON `404` `{"channel_commits":"closed"}` of a server that takes no Commit to a channel
+     * yet: its operator holds them back until no app build it serves reads a peer's Commit as an
+     * unreadable message, which would leave that peer's device behind the channel for good. Answered
+     * once the server looked up the Commits it recorded for the channel, so nothing of this Commit
+     * was stored, by this send or an earlier one whose answer was lost: the user drops it, and every
+     * channel's renewal waits, see `channel.ChannelLeafRenewal`.
+     */
+    data object Closed : ChannelCommitAnswer
+
+    /**
      * Refused before anything was stored: a body the server could not take, a `400`, `413` or `422`,
-     * or a `404`, a recipient it knows nothing of or the proxy in front of it answering every route
-     * while it is being redeployed, which forwards nothing.
+     * or a `404` without the body of [Closed], a recipient it knows nothing of or the proxy in front
+     * of it answering every route while it is being redeployed, which forwards nothing.
      */
     data class Refused(val error: NetworkError) : ChannelCommitAnswer
 
@@ -237,6 +248,48 @@ sealed interface ChannelCommitAnswer {
      */
     data class Failed(val error: NetworkError) : ChannelCommitAnswer
 }
+
+/**
+ * What a response from `POST /messages` to a Commit to a channel, with [status], [headers] and the
+ * [body] it reads, says that a [NetworkError] has no room for, or null when it says nothing more:
+ * the `409` of an epoch another Commit took, see [ChannelCommitAnswer.Taken], the JSON `404` of a
+ * server that takes no Commit to a channel yet, see [ChannelCommitAnswer.Closed], and what
+ * [refusalOf] reads. [body] is read only for a `404`.
+ */
+internal suspend fun channelCommitRefusalOf(
+    status: HttpStatusCode,
+    headers: Headers,
+    body: suspend () -> String,
+): ChannelCommitAnswer? =
+    when (status) {
+        HttpStatusCode.Conflict -> ChannelCommitAnswer.Taken
+
+        HttpStatusCode.NotFound -> ChannelCommitAnswer.Closed.takeIf { isChannelCommitsClosed(body = body()) }
+
+        else -> when (val refused = refusalOf(status = status, headers = headers)) {
+            is SendDirectMessageError.RateLimited -> ChannelCommitAnswer.RateLimited(
+                retryAfterSeconds = refused.retryAfterSeconds,
+                scope = refused.scope,
+            )
+
+            SendDirectMessageError.RecipientDeleted -> ChannelCommitAnswer.RecipientDeleted
+
+            is SendDirectMessageError.Network, null -> null
+        }
+    }
+
+/** Whether [body], that of a `404`, is the one of [ChannelCommitAnswer.Closed]: any other is a plain `404`. */
+private fun isChannelCommitsClosed(body: String): Boolean =
+    runCatching { refusalJson.decodeFromString(ChannelCommitsStateResponse.serializer(), body) }
+        .getOrNull()
+        ?.channelCommits == CHANNEL_COMMITS_CLOSED
+
+/** The body of the `404` of [ChannelCommitAnswer.Closed]. */
+@Serializable
+private class ChannelCommitsStateResponse(
+    @SerialName("channel_commits")
+    val channelCommits: String,
+)
 
 /** What a Commit to a channel that failed with [error] answered, see [ChannelCommitAnswer]. */
 internal fun channelCommitAnswerOf(error: NetworkError): ChannelCommitAnswer =
