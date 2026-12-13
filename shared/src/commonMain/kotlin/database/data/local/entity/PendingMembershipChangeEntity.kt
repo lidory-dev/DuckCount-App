@@ -42,10 +42,12 @@ data class PendingMembershipChangeEntity(
 
     /**
      * Whether the server refused the Commit for its epoch as it was sent again, another member's
-     * Commit having taken the group past it as this change waited: an addition or a removal the
-     * user asked for, which no sync decides on again of itself, as it does its own. Its Commit is
-     * discarded, nothing is sent again, and the group sync makes the change anew for whoever it
-     * names once it read that Commit, see `group.GroupMembershipChanger.remakeOutdatedUnderGroupsLock`.
+     * Commit having taken the group past it as this change waited, or this device having yet to
+     * acknowledge one sent to it before, once no earlier send of it can be stored any more, see
+     * [sentAt]: an addition or a removal the user asked for, which no sync decides on again of
+     * itself, as it does its own. Its Commit is discarded, nothing is sent again, and the group sync
+     * makes the change anew for whoever it names once it read that Commit, see
+     * `group.GroupMembershipChanger.remakeOutdatedUnderGroupsLock`.
      * The group still has a change pending meanwhile, which no other is made over, see
      * [database.data.local.dao.GroupDao.hasPendingChange], but none waiting on the server. Bar the
      * creator's replacement of a Commit every member's device refused, made ahead of it, see
@@ -55,12 +57,13 @@ data class PendingMembershipChangeEntity(
     val isOutdated: Boolean = false,
 
     /**
-     * For an update of the user's own leaf, see [MembershipChangeKind.SELF_UPDATE], when its latest
-     * send that may still be under way on the server went out, in milliseconds since the epoch, see
-     * `group.GroupMembershipSender`: set before each send, put back to the earlier one when a
-     * resend is answered without being stored, and to none once no send can be stored any more, see
-     * `group.COMMIT_REQUEST_LIFETIME`. Null for one never sent, and for every other kind, which
-     * goes by its nonce alone.
+     * When the latest send of the change that may still be under way on the server went out, in
+     * milliseconds since the epoch, see `group.GroupMembershipSender`: set before each send, put
+     * back to the earlier one when a resend is answered without being stored and the change kept,
+     * and to none once no send can be stored any more, see `group.COMMIT_REQUEST_LIFETIME`. Null for
+     * one never sent, and for a replacement or a rejoin, which the server never holds back for the
+     * device being out of step, see `group.GroupMembershipAnswer.KeyGenerationNotCurrent`, and
+     * which go by their nonce alone.
      */
     val sentAt: Long? = null,
 )

@@ -723,6 +723,111 @@ class GroupSyncLeafRenewalTest {
     }
 
     /**
+     * Its first send held up on its way in, Bob's update is sent again and heard the JSON `409`
+     * naming the epoch it was built in, which holds back a device yet to acknowledge a Commit sent
+     * to it: the first send may still be stored once it did, so the update is kept, the group left
+     * unread, and sent again once that send can no longer be. Stored meanwhile, the server answers
+     * it `409`, and Bob's device applies it, in step with the members who took it.
+     */
+    @Test
+    fun `an update held back as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            val firstSentAt = now
+
+            server.holdsBackNextUpdate = true
+
+            assertNull(bobDevice.sync().failure)
+
+            now += 60.seconds.inWholeMilliseconds
+            server.answers += GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+            bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+            assertEquals(firstSentAt, bobDevice.pending[GROUP]?.sentAt)
+            assertTrue(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+            assertTrue(bobDevice.acknowledged.isEmpty())
+            assertEquals(COMMIT_REQUEST_LIFETIME.inWholeSeconds - 60, bobDevice.resends.seconds.last())
+
+            server.storeHeldBack()
+            now = firstSentAt + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(bobDevice.pending.isEmpty())
+            assertEquals(2L, bobDevice.group().keyGeneration)
+            assertFalse(bobDevice.group().isAwaitingOwner)
+            assertEquals(1, server.updates.map { it.nonce }.toSet().size)
+
+            assertNull(carolDevice.sync().failure)
+
+            assertContentEquals(bobDevice.group().groupKey, carolDevice.group().groupKey)
+        }
+
+    /**
+     * Once the send whose answer was lost can no longer be stored, the same `409` is a refusal for
+     * its epoch as any: the update goes, the group is read, what Carol posted meanwhile among it,
+     * and the update is made anew in the same pass.
+     */
+    @Test
+    fun `an update held back as it is sent again once its lost send lapsed is made anew`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertNull(bobDevice.sync().failure)
+
+        now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+        server.answers += GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+        bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertEquals(listOf("post"), bobDevice.acknowledged)
+        assertEquals(3, server.updates.size)
+        assertEquals(2L, server.generation)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+    }
+
+    /**
+     * Not heard to be taken, and sent again once Carol's update took its epoch: the `409` names the
+     * epoch hers took the group to, not the one Bob's was built in, so no send of his can be stored
+     * any more. It goes at once, and Bob's device reads hers and makes his anew over it.
+     */
+    @Test
+    fun `an update beaten to its epoch as it is sent again goes while its lost send is young`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+        assertNull(bobDevice.sync().failure)
+
+        carolUpdates()
+        now += 60.seconds.inWholeMilliseconds
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertEquals(3, server.updates.size)
+        assertEquals(3L, server.generation)
+        assertEquals(3L, bobDevice.group().keyGeneration)
+    }
+
+    /**
+     * The `409` naming the epoch the update was built in as it first goes out: nothing went before
+     * it, so it is a refusal for its epoch as any, the group read and the update made anew.
+     */
+    @Test
+    fun `an update held back as it first goes out is made anew once the group is read`() = runBlocking<Unit> {
+        server.answers += GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+        assertNull(bobDevice.sync().failure)
+
+        assertTrue(bobDevice.pending.isEmpty())
+        assertEquals(2, server.updates.size)
+        assertEquals(2L, server.generation)
+        assertEquals(2L, bobDevice.group().keyGeneration)
+    }
+
+    /**
      * The library refusing to build the update, as it does for good in a group an older client let
      * grow past its bounds: reported once, and due again a day on, not tried at every sync.
      */

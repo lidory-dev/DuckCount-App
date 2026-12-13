@@ -662,8 +662,9 @@ internal fun postAnswerOf(error: NetworkError): GroupPostAnswer =
  *
  * The server writes nothing unless it takes the whole change, so every refusal is final for that
  * request, and only [Failed] leaves open whether that request stored it. Neither [RateLimited] nor
- * [Failed], a `404` among them, tells anything of an earlier send of the change whose answer was
- * lost, which may still be stored after it, see [GroupMembershipSender].
+ * [Failed], a `404` among them, nor a [KeyGenerationNotCurrent] naming the epoch the Commit was
+ * built in, tells anything of an earlier send of the change whose answer was lost, which may still
+ * be stored after it, see [GroupMembershipSender].
  */
 sealed interface GroupMembershipAnswer {
 
@@ -683,10 +684,16 @@ sealed interface GroupMembershipAnswer {
     data object AlreadyMade : GroupMembershipAnswer
 
     /**
-     * The JSON `409` of a Commit built in an epoch that is not the group's current one,
-     * [keyGeneration]: another member's Commit for that epoch got there first, the server storing
-     * one per epoch, see [GroupSync]. Nothing was written, and the Commit is of no use any more:
-     * the members apply the other one.
+     * The JSON `409` naming the group's current epoch, [keyGeneration]. Nothing was written.
+     *
+     * Naming another epoch than the Commit was built in: another member's Commit for that epoch
+     * got there first, the server storing one per epoch, see [GroupSync]. The Commit is of no use
+     * any more: the members apply the other one.
+     *
+     * Naming that very epoch, which a replacement and a rejoin never hear: the server holds back a
+     * device yet to acknowledge a Commit of the group for an earlier epoch sent to it, one it
+     * applied whose acknowledgement was lost, or one it has yet to read. Only until it does, so an
+     * earlier send of the change still under way may be taken after, see [GroupMembershipSender].
      */
     data class KeyGenerationNotCurrent(val keyGeneration: Long) : GroupMembershipAnswer
 

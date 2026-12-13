@@ -779,8 +779,9 @@ class GroupSync internal constructor(
      * leaf, see [renewLeaves]. It is noted in [behind] all the same: the user's key posted into it
      * now would go out in the epoch the change takes it from,
      * which those it seats cannot read. A change the user asked for whose Commit the server refused
-     * for its epoch as it was sent again waits on nothing there: the group is read, and the change
-     * made anew once it is, see [GroupMembershipChanger.remakeOutdatedUnderGroupsLock].
+     * for its epoch as it was sent again, once no earlier send of it could be stored any more,
+     * waits on nothing there: the group is read, and the change made anew once it is, see
+     * [GroupMembershipChanger.remakeOutdatedUnderGroupsLock].
      */
     private suspend fun drainAll(
         selfUuid: String,

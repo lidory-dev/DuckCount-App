@@ -203,6 +203,9 @@ class GroupMembershipChangerTest {
 
     private val resends = ResendsBooked()
 
+    /** The time on Alice's device, in milliseconds since the epoch, unless a test moves it. */
+    private var now = 1_800_000_000_000L
+
     /** The members of the group as each change rebuilt who may wake Alice, see [push.WakeList]. */
     private val wakeListRebuilds = mutableListOf<Set<GroupMemberEntity>>()
 
@@ -255,6 +258,7 @@ class GroupMembershipChangerTest {
         },
         dropOutdated = { outdated.remove(it) },
         forgetRejoin = { error("Alice holds every group here.") },
+        markSent = { groupUuid, sentAt -> pending[groupUuid]?.let { pending[groupUuid] = it.copy(sentAt = sentAt) } },
         replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
         recordSignatureKeys = { recorded ->
             recorded.forEach { signatureKeys[it.userUuid] = it.signatureKey }
@@ -267,6 +271,7 @@ class GroupMembershipChangerTest {
         client = { Result.Success(alice) },
         receiveAccountDeletions = { userUuids -> deletedAccounts += userUuids },
         resendScheduler = resends,
+        now = { now },
     )
 
     private val changer = GroupMembershipChanger(
@@ -928,6 +933,153 @@ class GroupMembershipChangerTest {
         assertTrue(pending.isEmpty())
         assertEquals(2L, groups.getValue(GROUP).keyGeneration)
     }
+
+    /**
+     * Its first send's answer lost, Alice's removal is sent again and heard the JSON `409` naming the
+     * epoch it was built in, which holds back a device yet to acknowledge a Commit sent to it: the
+     * first send may still be stored once it did, so the removal is kept, not made anew, and sent
+     * again once that send can no longer be, which a `409` then says it was.
+     */
+    @Test
+    fun `a removal held back as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            val firstSentAt = now
+
+            removeAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            assertEquals(Result.Success(MembershipChangeOutcome.PENDING), remove(CAROL))
+
+            assertEquals(firstSentAt, pending[GROUP]?.sentAt)
+
+            now += 60_000
+            removeAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertEquals(MembershipChangeKind.REMOVAL, pending[GROUP]?.kind)
+            assertEquals(firstSentAt, pending[GROUP]?.sentAt)
+            assertTrue(outdated.isEmpty())
+            assertTrue(aliceRoster().hasPendingCommit)
+            assertEquals(COMMIT_REQUEST_LIFETIME.inWholeSeconds - 60, resends.seconds.last())
+
+            now = firstSentAt + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+            removeAnswer = GroupMembershipAnswer.AlreadyMade
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertTrue(pending.isEmpty())
+            assertEquals(setOf(ALICE, BOB), aliceRoster().memberUuids.toSet())
+            assertEquals(2L, groups.getValue(GROUP).keyGeneration)
+        }
+
+    /** Once that send can no longer be stored, the same `409` is a refusal for its epoch as any. */
+    @Test
+    fun `a removal held back as it is sent again once its lost send lapsed is kept to be made anew`() =
+        runBlocking<Unit> {
+            removeAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            remove(CAROL)
+
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+            removeAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertTrue(pending.isEmpty())
+            assertEquals(MembershipChangeKind.REMOVAL, outdated[GROUP]?.kind)
+            assertFalse(aliceRoster().hasPendingCommit)
+        }
+
+    /**
+     * Naming another epoch than the one it was built in, the `409` says the group moved past it, so
+     * that no send of it can be stored any more: kept to be made anew at once, as ever.
+     */
+    @Test
+    fun `a removal beaten to its epoch as it is sent again is kept to be made anew while its lost send is young`() =
+        runBlocking<Unit> {
+            removeAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            remove(CAROL)
+
+            now += 60_000
+            removeAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = 2)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertTrue(pending.isEmpty())
+            assertEquals(MembershipChangeKind.REMOVAL, outdated[GROUP]?.kind)
+            assertFalse(aliceRoster().hasPendingCommit)
+        }
+
+    /**
+     * A `429` to a resend stored nothing, so the send that may still be stored stays the first: once
+     * that one lapsed, a resend held back is a refusal for its epoch, however recent the `429`.
+     */
+    @Test
+    fun `a removal held back once its lost send lapsed is kept to be made anew however late a 429 came`() =
+        runBlocking<Unit> {
+            val firstSentAt = now
+
+            removeAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            remove(CAROL)
+
+            now += 60_000
+            removeAnswer = GroupMembershipAnswer.RateLimited(retryAfterSeconds = 30)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertEquals(firstSentAt, pending[GROUP]?.sentAt)
+
+            now = firstSentAt + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+            removeAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertEquals(MembershipChangeKind.REMOVAL, outdated[GROUP]?.kind)
+        }
+
+    /** As for the user's removal. */
+    @Test
+    fun `an addition held back as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            addAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            assertEquals(Result.Success(MembershipChangeOutcome.PENDING), add(DAVE))
+
+            now += 60_000
+            addAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertEquals(MembershipChangeKind.ADDITION, pending[GROUP]?.kind)
+            assertTrue(outdated.isEmpty())
+            assertTrue(aliceRoster().hasPendingCommit)
+        }
+
+    /** The sync's own removal: kept while its lost send may be stored, then discarded, not made anew. */
+    @Test
+    fun `a removal of those who departed held back as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            departedAnswer = GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            withGroupsLock { changer.removeDepartedUnderGroupsLock(groupUuid = GROUP, userUuids = setOf(CAROL)) }
+
+            now += 60_000
+            departedAnswer = GroupMembershipAnswer.KeyGenerationNotCurrent(keyGeneration = FIRST_KEY_GENERATION)
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertEquals(MembershipChangeKind.DEPARTED_REMOVAL, pending[GROUP]?.kind)
+            assertTrue(aliceRoster().hasPendingCommit)
+
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+
+            assertEquals(Result.Success(Unit), sender.resendPending())
+
+            assertTrue(outdated.isEmpty())
+            assertNothingChanged()
+        }
 
     /**
      * Built in the epoch Alice's device is at, the one every member's device stayed in, and named so:

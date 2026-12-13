@@ -568,7 +568,7 @@ interface GroupDao {
     suspend fun setLeafRenewalDueAt(uuid: String, leafRenewalDueAt: Long?)
 
     /**
-     * Records when the latest send of the update pending for the group [groupUuid] that may still
+     * Records when the latest send of the change pending for the group [groupUuid] that may still
      * be under way on the server went out, see [PendingMembershipChangeEntity.sentAt].
      */
     @Query(

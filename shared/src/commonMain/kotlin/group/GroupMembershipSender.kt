@@ -69,10 +69,12 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  *   [GroupMembershipAnswer.Refused] and [GroupMembershipAnswer.KeyGenerationNotCurrent]: the Commit
  *   is discarded and the change goes, the group as it was. Members named as deleted are acted on as
  *   any other answer naming them is, see [DirectMessageSender.receiveAccountDeletions]. A Commit
- *   refused for its epoch is one another member's Commit beat, which the group sync reads next:
- *   it decides its own changes again then, see [GroupSync], and an addition or a removal the user
- *   asked for that is refused so as it is sent again, rather than at the first send, which tells
- *   them, is kept and made anew, see [GroupMembershipChanger.remakeOutdatedUnderGroupsLock].
+ *   refused for its epoch is one another member's Commit beat, or one the server holds back until
+ *   this device acknowledged a Commit sent to it before, either of which the group sync reads
+ *   next: it decides its own changes again then, see [GroupSync], and an addition or a removal
+ *   the user asked for that is refused so as it is sent again, rather than at the first send,
+ *   which tells them, is kept and made anew, see
+ *   [GroupMembershipChanger.remakeOutdatedUnderGroupsLock].
  * - The server has not taken it yet, see [GroupMembershipAnswer.RateLimited] and
  *   [GroupMembershipAnswer.Failed]: everything stays, and the next sync is booked for when it may
  *   go through, see [ResendScheduler]. But for a rejoin answered `404`, see [isRejoinNotFound],
@@ -95,6 +97,16 @@ internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
  * nothing, until the listing shows the group still in the epoch it was built in, see
  * [settleUnreleased]. The group is held back that long at most, never for a `Retry-After`, nor for
  * a clock set back: a send dated later than now counts as past it.
+ *
+ * The JSON `409` that holds back a device yet to acknowledge a Commit sent to it before, which
+ * names the epoch the change's Commit was built in, see
+ * [GroupMembershipAnswer.KeyGenerationNotCurrent], says nothing of such a send either: it is
+ * checked on its own as it gets there, and taken if the device acknowledged meanwhile. So for every
+ * kind the server holds back so, all but a replacement and a rejoin, the time of that send is kept
+ * as for an update, and a resend answered so keeps the change pending as a `429` keeps an update,
+ * until [COMMIT_REQUEST_LIFETIME] has gone by since that send. The group stays unread meanwhile,
+ * see [GroupSync.drainAll], so the server holds back that send too, should it get there. Past it,
+ * or at a first send, the answer is a refusal for its epoch as any other.
  *
  * Once this device applied the owner's replacement of a Commit that the server took, the next sync
  * is booked at once: the server may list a generation for the group to climb back to, see
@@ -228,12 +240,14 @@ class GroupMembershipSender internal constructor(
     }
 
     /**
-     * Records [sentAt] as when [change] last went out, should it be an update, which a later answer
-     * goes by, see [PendingMembershipChangeEntity.sentAt]. Before it goes out: a process that does
-     * not live to hear the answer leaves a send that may be stored.
+     * Records [sentAt] as when the latest send of [change] that may still be stored went out, none
+     * when null, should the server hold it back while the device is out of step, see
+     * [isHeldBackOutOfStep]: a later answer goes by it, see [PendingMembershipChangeEntity.sentAt].
+     * Recorded before a send goes out: a process that does not live to hear the answer leaves a
+     * send that may be stored.
      */
-    private suspend fun recordSent(change: PendingMembershipChange, sentAt: Long) {
-        if (change is PendingMembershipChange.SelfUpdate) markSent(change.groupUuid, sentAt)
+    private suspend fun recordSent(change: PendingMembershipChange, sentAt: Long?) {
+        if (change.isHeldBackOutOfStep()) markSent(change.groupUuid, sentAt)
     }
 
     /** What the server answers [change], sent to it. */
@@ -286,8 +300,11 @@ class GroupMembershipSender internal constructor(
             )
 
             is GroupMembershipAnswer.RateLimited -> when {
-                change !is PendingMembershipChange.SelfUpdate ->
+                change !is PendingMembershipChange.SelfUpdate -> {
+                    recordSent(change = change, sentAt = unsettledSince)
+
                     resendScheduler.resendAfter(seconds = answer.retryAfterSeconds)
+                }
 
                 unsettledSince != null -> keepUnsettled(change = change, unsettledSince = unsettledSince)
 
@@ -321,12 +338,12 @@ class GroupMembershipSender internal constructor(
     }
 
     /**
-     * Keeps [change], an update a send of which the server just answered without storing it, while
-     * an earlier send, gone out at [unsettledSince], may still be stored, see [GroupMembershipSender]:
-     * that send recorded again as the latest that may be, and the next sync booked for when it no
-     * longer can be, see [COMMIT_REQUEST_LIFETIME], never further off than that, the clock set back.
+     * Keeps [change], a send of which the server just answered without storing it, while an earlier
+     * send, gone out at [unsettledSince], may still be stored, see [GroupMembershipSender]: that send
+     * recorded again as the latest that may be, and the next sync booked for when it no longer can
+     * be, see [COMMIT_REQUEST_LIFETIME], never further off than that, the clock set back.
      */
-    private suspend fun keepUnsettled(change: PendingMembershipChange.SelfUpdate, unsettledSince: Long) {
+    private suspend fun keepUnsettled(change: PendingMembershipChange, unsettledSince: Long) {
         markSent(change.groupUuid, unsettledSince)
 
         val left = unsettledSince + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds - now()
@@ -527,7 +544,7 @@ class GroupMembershipSender internal constructor(
     /**
      * Takes up [change] from where it was left, see [GroupMembershipSender], and returns what the
      * server answered, or null when nothing needed sending. [sentBefore] is when the latest send of
-     * an update that may still be under way on the server went out, see
+     * it that may still be under way on the server went out, see
      * [PendingMembershipChangeEntity.sentAt].
      *
      * Throws [MlsException] when the group could not be read.
@@ -557,16 +574,22 @@ class GroupMembershipSender internal constructor(
 
         val answer = answerTo(change = change)
 
-        // The user's own, refused for its epoch: kept, for the group sync to make it again.
-        if (answer is GroupMembershipAnswer.KeyGenerationNotCurrent && change.isTheUsers()) {
-            outdate(group = group, client = client)
-        } else {
-            actOn(
+        val unsettledSince = sentBefore?.takeIf { sentAt - it in 0 until COMMIT_REQUEST_LIFETIME.inWholeMilliseconds }
+
+        when {
+            unsettledSince != null && change.isHeldBackBy(answer = answer) ->
+                keepUnsettled(change = change, unsettledSince = unsettledSince)
+
+            // The user's own, refused for its epoch: kept, for the group sync to make it again.
+            answer is GroupMembershipAnswer.KeyGenerationNotCurrent && change.isTheUsers() ->
+                outdate(group = group, client = client)
+
+            else -> actOn(
                 answer = answer,
                 change = change,
                 group = group,
                 client = client,
-                unsettledSince = sentBefore?.takeIf { sentAt - it in 0 until COMMIT_REQUEST_LIFETIME.inWholeMilliseconds },
+                unsettledSince = unsettledSince,
             )
         }
 
@@ -781,6 +804,24 @@ class GroupMembershipSender internal constructor(
  */
 private fun PendingMembershipChange.isTheUsers(): Boolean =
     this is PendingMembershipChange.Addition || this is PendingMembershipChange.Removal
+
+/**
+ * Whether the server holds this change back while a Commit of the group for an earlier epoch waits
+ * for the user unacknowledged, see [GroupMembershipAnswer.KeyGenerationNotCurrent]: every kind but
+ * the owner's replacement and a rejoin.
+ */
+private fun PendingMembershipChange.isHeldBackOutOfStep(): Boolean =
+    this !is PendingMembershipChange.Replacement && this !is PendingMembershipChange.Rejoin
+
+/**
+ * Whether [answer], the server's to this change, is the JSON `409` that holds it back, see
+ * [isHeldBackOutOfStep]: the one naming the epoch the change's Commit was built in, which a refusal
+ * for that epoch never names.
+ */
+private fun PendingMembershipChange.isHeldBackBy(answer: GroupMembershipAnswer?): Boolean =
+    isHeldBackOutOfStep() &&
+        answer is GroupMembershipAnswer.KeyGenerationNotCurrent &&
+        answer.keyGeneration == commitEpoch
 
 /**
  * Whether this is a rejoin, and [answer], the server's to it, a `404`: a server that takes no
