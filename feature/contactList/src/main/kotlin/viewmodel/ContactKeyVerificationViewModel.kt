@@ -53,6 +53,9 @@ class ContactKeyVerificationViewModel(
     /** The user compared [safetyNumber] with the contact, and the digits match. */
     fun confirm(safetyNumber: String) = settle { contactKeyAlertCallBacks.confirmKey(userUuid = userUuid, safetyNumber = safetyNumber) }
 
+    /** The key is one the user verified already, and the alert is settled as they did. */
+    fun finish() = settle { contactKeyAlertCallBacks.finishKey(userUuid = userUuid) }
+
     /** The digits do not match, or there were none to compare. */
     fun reject() = settle { contactKeyAlertCallBacks.rejectKey(userUuid = userUuid) }
 

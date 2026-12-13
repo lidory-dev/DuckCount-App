@@ -24,6 +24,12 @@ interface GroupKeyAlertCallBacks {
     suspend fun confirmKey(groupUuid: String, safetyNumber: String): KeyChangeOutcome
 
     /**
+     * Settles the alert of the group [groupUuid] whose key the user verified already, see
+     * [app.lidory.duckcount.android.ui.composable.KeyChangeCheck.Trusted], as [confirmKey] does.
+     */
+    suspend fun finishKey(groupUuid: String): KeyChangeOutcome
+
+    /**
      * Settles the alert of the group [groupUuid] as the user found the key not theirs, or had none to
      * verify: the user leaves the group, or, its creator, removes the member.
      */

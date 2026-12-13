@@ -45,6 +45,8 @@
     <string name="key_change_digits_differ">The digits don’t match</string>
     <string name="key_change_waiting">Your phone asked another member’s phone for the group’s details. Check again in a moment.</string>
     <string name="key_change_check_again">Check again</string>
+    <string name="key_change_trusted">Your phone already trusts this key for %1$s: you verified it before. There’s nothing more to compare.</string>
+    <string name="key_change_finish">Finish</string>
     <string name="key_change_nothing_to_verify">This key can no longer be tied to the change that raised the alert, so there’s nothing to compare. Your phone keeps trusting the key it had for %1$s.</string>
     <string name="key_change_safety_number_description">Safety number: %1$s</string>
     <string name="key_change_error_no_internet">No connection, check your network and try again</string>

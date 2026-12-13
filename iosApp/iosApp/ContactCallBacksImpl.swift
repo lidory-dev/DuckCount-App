@@ -189,6 +189,16 @@ final class ContactCallBacksImpl: ContactCallBacks {
         }
     }
 
+    func finishKey(contactId: String) async -> ContactList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("finish contact key") { [contacts] in
+            do {
+                return try await contacts.finishKey(userUuid: contactId)?.contactKeyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+
     func rejectKey(contactId: String) async -> ContactList.KeyChangeFailure? {
         await BackgroundTime.whileFinishing("reject contact key") { [contacts] in
             do {
@@ -205,6 +215,8 @@ extension Shared.KeyCheck {
         switch self {
         case let found as KeyCheckFound:
             .found(safetyNumber: found.safetyNumber, wasVerified: found.wasVerified)
+        case is KeyCheckTrusted:
+            .trusted
         case is KeyCheckWaiting:
             .waiting
         case is KeyCheckNothingToVerify:

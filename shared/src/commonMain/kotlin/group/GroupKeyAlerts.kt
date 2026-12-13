@@ -60,6 +60,15 @@ sealed interface KeyToVerify {
     data class Found(val memberUuid: String, val safetyNumber: String, val wasVerified: Boolean) : KeyToVerify
 
     /**
+     * The key the group, or the channel, holds for [memberUuid] is the one this device pins for them
+     * now, though not the one it pinned when the alert was raised: the user verified it since,
+     * settling this alert, which something kept from finishing, or another one naming them. There
+     * are no new digits to compare, and the user settles the alert as they did, see
+     * [GroupKeyAlerts.finish].
+     */
+    data class Trusted(val memberUuid: String) : KeyToVerify
+
+    /**
      * Nothing yet: the key is read from a GroupInfo another member's device publishes once asked,
      * which it has yet to, see [GroupApi.requestRejoin]. The user asks again later.
      */
@@ -67,9 +76,10 @@ sealed interface KeyToVerify {
 
     /**
      * There is no key to verify: no GroupInfo of the epoch the refused Commit makes can be had any
-     * more, the group having moved past it, or the Commit gave its committer another key, which
-     * no member takes, or the key the group holds is the one pinned. The pin stays: the user leaves
-     * the group, or its creator removes the member, see [GroupKeyAlerts.reject].
+     * more, the group having moved past it, or the key the group holds is the one this device pinned
+     * when the Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert], which gave its committer
+     * another key, which no member takes. The pin stays: the user leaves the group, or its creator
+     * removes the member, see [GroupKeyAlerts.reject].
      */
     data object NothingToVerify : KeyToVerify
 }
@@ -99,8 +109,9 @@ sealed interface KeyAlertError : Error {
     data class Contacts(val error: ContactSyncError) : KeyAlertError
 
     /**
-     * The key to verify is no longer the one whose safety number the user compared: the group's
-     * changed since. Nothing was settled; the user compares the new number.
+     * The key to verify is no longer the one whose safety number the user compared, or, to finish
+     * without digits, no longer one this device pins: the group's changed since. Nothing was
+     * settled; the user compares the new number.
      */
     data object KeyChanged : KeyAlertError
 
@@ -137,8 +148,11 @@ sealed interface KeyAlertError : Error {
  *    [MlsIdentityRepository.repin], before the group's MLS state is deleted for the group sync to rejoin
  *    it from a GroupInfo of the epoch the server is at, no earlier than the one the Commit makes,
  *    see [GroupRejoiner]: the rejoin holds every leaf to the pins. A pin holds across every group, so
- *    any other group whose tree still holds the key cleared raises the same alert at that member's
- *    next Commit there.
+ *    every other alert naming the member goes, see [KeyAlertDao.deleteOtherAlertsNaming], for the
+ *    Commit each held to be read again under the new pin; and any other group whose tree still holds
+ *    the key cleared raises the same alert at that member's next Commit there. A key the device
+ *    pins already, though it did not as the Commit was refused, is settled the same way, without
+ *    digits, see [finish].
  * 4. They do not, see [reject]: somebody stands between the two users, and the pin stays. The user
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
@@ -148,8 +162,8 @@ sealed interface KeyAlertError : Error {
  * Under [withGroupsLock], as the group sync is, which reads and writes the same, but for leaving,
  * which takes it itself.
  *
- * [userUuid] is [getAuthenticatedUserUuid], [alert], [alertAsFlow] and [deleteAlert] are those of
- * [KeyAlertDao], [group] is [GroupDao.get], [displayName] is [UserDao.getDisplayNameAsFlow],
+ * [userUuid] is [getAuthenticatedUserUuid], [alert], [alertAsFlow], [deleteAlert] and
+ * [deleteOtherAlerts] are those of [KeyAlertDao], [group] is [GroupDao.get], [displayName] is [UserDao.getDisplayNameAsFlow],
  * [verifiedSafetyNumber] is [ContactDao.get]'s, [client] and [repin] are those of
  * [MlsIdentityRepository], [repinInVault] is [ContactRepository.repin], [listGroups],
  * [listGroupInfos], [groupInfoOf] and [requestRejoin] are those of [GroupApi], [keepRejoinFloor] is
@@ -162,6 +176,7 @@ class GroupKeyAlerts internal constructor(
     private val alert: suspend (groupUuid: String) -> GroupKeyAlertEntity?,
     private val alertAsFlow: (groupUuid: String) -> Flow<GroupKeyAlertEntity?>,
     private val deleteAlert: suspend (groupUuid: String) -> Unit,
+    private val deleteOtherAlerts: suspend (memberUuid: String, groupUuid: String) -> Unit,
     private val group: suspend (groupUuid: String) -> GroupEntity?,
     private val displayName: (userUuid: String) -> Flow<String?>,
     private val verifiedSafetyNumber: suspend (userUuid: String) -> String?,
@@ -200,6 +215,7 @@ class GroupKeyAlerts internal constructor(
         alert = keyAlertDao::getGroupAlert,
         alertAsFlow = keyAlertDao::getGroupAlertAsFlow,
         deleteAlert = keyAlertDao::deleteGroupAlert,
+        deleteOtherAlerts = keyAlertDao::deleteOtherAlertsNaming,
         group = groupDao::get,
         displayName = userDao::getDisplayNameAsFlow,
         verifiedSafetyNumber = { userUuid -> contactDao.get(userUuid = userUuid)?.verifiedSafetyNumber },
@@ -257,7 +273,11 @@ class GroupKeyAlerts internal constructor(
 
                 KeyRead.Nothing -> Result.Success(KeyToVerify.NothingToVerify)
 
-                is KeyRead.Found -> if (read.isPinned) Result.Success(KeyToVerify.NothingToVerify) else try {
+                is KeyRead.Found -> if (read.wasPinnedAtAlert(held.alert)) {
+                    Result.Success(KeyToVerify.NothingToVerify)
+                } else if (read.isPinned) {
+                    Result.Success(KeyToVerify.Trusted(memberUuid = held.alert.memberUuid))
+                } else try {
                     val memberUuid = held.alert.memberUuid
                     val pinnedNumber = held.client.safetyNumberWith(peerUuid = memberUuid)
 
@@ -278,15 +298,17 @@ class GroupKeyAlerts internal constructor(
     /**
      * Settles the alert of the group [groupUuid] as the user found the key genuine, comparing
      * [safetyNumber], see [KeyToVerify.Found], with the member: the key is pinned anew everywhere,
-     * then the group's MLS state is deleted, for the group sync to rejoin it, see [GroupKeyAlerts].
-     * Refused when the key the group holds now is not the one [safetyNumber] is made of, see
-     * [KeyAlertError.KeyChanged].
+     * every other alert naming the member goes, then the group's MLS state is deleted, for the group
+     * sync to rejoin it, see [GroupKeyAlerts]. Refused when the key the group holds now is not the one
+     * [safetyNumber] is made of, see [KeyAlertError.KeyChanged], or is the one pinned as the Commit
+     * was refused, see [KeyToVerify.NothingToVerify].
      *
      * The vault's pin is replaced first, the one write that needs the server: refused, nothing is
      * changed, see [KeyAlertError.Contacts]. Whatever fails after it leaves the alert where it is,
-     * for the user to confirm again, which finishes it: the key the group holds being pinned by then,
-     * its safety number is the one the user compared. The next sync rejoins the group, which the
-     * caller runs, and so does a request for a GroupInfo that failed.
+     * for the user to confirm again, which finishes it, or to finish, see [KeyToVerify.Trusted]: the
+     * key the group holds being pinned by then, its safety number is the one the user compared. The
+     * next sync rejoins the group, which the caller runs, and so does a request for a GroupInfo that
+     * failed.
      */
     suspend fun confirm(groupUuid: String, safetyNumber: String): EmptyResult<KeyAlertError> = unlessLocked {
         withGroupsLock {
@@ -298,7 +320,7 @@ class GroupKeyAlerts internal constructor(
             val memberUuid = held.alert.memberUuid
 
             val read = when (val reading = keyOf(held = held, asks = false)) {
-                is Result.Success -> reading.data as? KeyRead.Found
+                is Result.Success -> (reading.data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
                     ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
 
                 is Result.Error -> return@withGroupsLock reading
@@ -324,20 +346,34 @@ class GroupKeyAlerts internal constructor(
                 }
             }
 
-            keepRejoinFloor(groupUuid, held.alert.epoch + 1)
+            rejoin(held = held)
+        }
+    }
 
-            try {
-                held.client.deleteGroupOf(mlsGroupId = held.mlsGroupId)
-            } catch (_: MlsException) {
-                return@withGroupsLock Result.Error(KeyAlertError.Storage)
+    /**
+     * Settles the alert of the group [groupUuid] whose key this device pins already, though it did
+     * not as the Commit was refused, see [KeyToVerify.Trusted], as [confirm] does once the key is
+     * pinned, without digits. Refused when the key the group holds is not pinned, see
+     * [KeyAlertError.KeyChanged], or was pinned as the Commit was refused, see
+     * [KeyToVerify.NothingToVerify].
+     */
+    suspend fun finish(groupUuid: String): EmptyResult<KeyAlertError> = unlessLocked {
+        withGroupsLock {
+            val held = when (val reading = held(groupUuid = groupUuid)) {
+                is Result.Success -> reading.data
+                is Result.Error -> return@withGroupsLock reading
             }
 
-            forgetForRejoin(groupUuid)
+            val read = when (val reading = keyOf(held = held, asks = false)) {
+                is Result.Success -> (reading.data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
+                    ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
 
-            // The sync asks again should this fail, see GroupSync.askAgain.
-            requestRejoin(groupUuid)
+                is Result.Error -> return@withGroupsLock reading
+            }
 
-            Result.Success(Unit)
+            if (!read.isPinned) return@withGroupsLock Result.Error(KeyAlertError.KeyChanged)
+
+            rejoin(held = held)
         }
     }
 
@@ -364,6 +400,33 @@ class GroupKeyAlerts internal constructor(
                 is Result.Error -> Result.Error(KeyAlertError.Membership(removal.error))
             }
         }
+    }
+
+    /**
+     * Has the group of [held], whose alert's member this device pins the key the group holds for
+     * now, rejoined, see [GroupKeyAlerts]: every other alert naming the member goes, the rejoin floor
+     * is kept past the refused Commit's epoch, the MLS state deleted and forgotten, the alert with it,
+     * and a GroupInfo asked for. Under [withGroupsLock].
+     */
+    private suspend fun rejoin(held: HeldAlert): EmptyResult<KeyAlertError> {
+        val groupUuid = held.group.uuid
+
+        deleteOtherAlerts(held.alert.memberUuid, groupUuid)
+
+        keepRejoinFloor(groupUuid, held.alert.epoch + 1)
+
+        try {
+            held.client.deleteGroupOf(mlsGroupId = held.mlsGroupId)
+        } catch (_: MlsException) {
+            return Result.Error(KeyAlertError.Storage)
+        }
+
+        forgetForRejoin(groupUuid)
+
+        // The sync asks again should this fail, see GroupSync.askAgain.
+        requestRejoin(groupUuid)
+
+        return Result.Success(Unit)
     }
 
     /** The alert of the group [groupUuid] with what reading its key takes, or why there is none to read. */
@@ -473,11 +536,14 @@ private sealed interface KeyRead {
     /**
      * The group holds the member under [key], and this device pins [pinned] for them: the same, once
      * the user pinned it anew, or once their Commit gave their own leaf another key, which no member
-     * takes, the tree holding the pinned one still.
+     * takes, the tree holding the pinned one still, which [wasPinnedAtAlert] tells apart.
      */
     class Found(val key: ByteArray, val pinned: ByteArray?) : KeyRead {
         val isPinned: Boolean
             get() = pinned != null && key.contentEquals(pinned)
+
+        /** Whether [key] is the one this device pinned as [alert]'s Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert]. */
+        fun wasPinnedAtAlert(alert: GroupKeyAlertEntity): Boolean = alert.pinnedAtAlert?.contentEquals(key) == true
     }
 
     data object Waiting : KeyRead

@@ -274,6 +274,16 @@ final class GroupCallBacksImpl: GroupCallBacks {
         }
     }
 
+    func finishKey(groupId: String) async -> GroupList.KeyChangeFailure? {
+        await BackgroundTime.whileFinishing("finish key") { [management] in
+            do {
+                return try await management.finishKey(groupUuid: groupId)?.keyChangeFailure
+            } catch {
+                return .unknown
+            }
+        }
+    }
+
     func rejectKey(groupId: String) async -> GroupList.KeyChangeFailure? {
         await BackgroundTime.whileFinishing("reject key") { [management] in
             do {
@@ -290,6 +300,8 @@ extension Shared.KeyCheck {
         switch self {
         case let found as KeyCheckFound:
             .found(safetyNumber: found.safetyNumber, wasVerified: found.wasVerified)
+        case is KeyCheckTrusted:
+            .trusted
         case is KeyCheckWaiting:
             .waiting
         case is KeyCheckNothingToVerify:

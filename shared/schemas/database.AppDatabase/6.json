@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "c48b3883f6b0738f6592544b316a7a2f",
+    "identityHash": "282b80ab9460af54d64c3b250efc9df5",
     "entities": [
       {
         "tableName": "UserEntity",
@@ -1367,7 +1367,7 @@
       },
       {
         "tableName": "GroupKeyAlertEntity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`groupUuid` TEXT NOT NULL, `memberUuid` TEXT NOT NULL, `epoch` INTEGER NOT NULL, `isAnnounced` INTEGER NOT NULL, PRIMARY KEY(`groupUuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`groupUuid` TEXT NOT NULL, `memberUuid` TEXT NOT NULL, `epoch` INTEGER NOT NULL, `messageUuid` TEXT NOT NULL, `pinnedAtAlert` BLOB, `isAnnounced` INTEGER NOT NULL, PRIMARY KEY(`groupUuid`))",
         "fields": [
           {
             "fieldPath": "groupUuid",
@@ -1388,6 +1388,17 @@
             "notNull": true
           },
           {
+            "fieldPath": "messageUuid",
+            "columnName": "messageUuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pinnedAtAlert",
+            "columnName": "pinnedAtAlert",
+            "affinity": "BLOB"
+          },
+          {
             "fieldPath": "isAnnounced",
             "columnName": "isAnnounced",
             "affinity": "INTEGER",
@@ -1403,7 +1414,7 @@
       },
       {
         "tableName": "ChannelKeyAlertEntity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peerUuid` TEXT NOT NULL, `mlsGroupId` BLOB NOT NULL, `epoch` INTEGER NOT NULL, `isAnnounced` INTEGER NOT NULL, PRIMARY KEY(`peerUuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peerUuid` TEXT NOT NULL, `mlsGroupId` BLOB NOT NULL, `epoch` INTEGER NOT NULL, `messageUuid` TEXT NOT NULL, `pinnedAtAlert` BLOB, `isAnnounced` INTEGER NOT NULL, PRIMARY KEY(`peerUuid`))",
         "fields": [
           {
             "fieldPath": "peerUuid",
@@ -1424,6 +1435,17 @@
             "notNull": true
           },
           {
+            "fieldPath": "messageUuid",
+            "columnName": "messageUuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pinnedAtAlert",
+            "columnName": "pinnedAtAlert",
+            "affinity": "BLOB"
+          },
+          {
             "fieldPath": "isAnnounced",
             "columnName": "isAnnounced",
             "affinity": "INTEGER",
@@ -1440,7 +1462,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c48b3883f6b0738f6592544b316a7a2f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '282b80ab9460af54d64c3b250efc9df5')"
     ]
   }
 }

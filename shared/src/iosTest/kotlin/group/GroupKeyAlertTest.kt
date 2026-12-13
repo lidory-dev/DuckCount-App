@@ -42,6 +42,7 @@ private const val DAVE = "44444444-4444-4444-4444-444444444444"
 private const val MALLORY = "77777777-7777-7777-7777-777777777777"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+private const val OTHER_GROUP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 /** What the group is created with. */
 private val FIELDS = GroupFields(
@@ -88,7 +89,15 @@ class GroupKeyAlertTest {
         alice.pinIdentity(userUuid = CAROL, signatureKey = carol.signaturePublicKey())
     }
 
-    private val server = Server()
+    /** The copies of their keys the server holds for each user, in every group, see [ServerKeyCopies]. */
+    private val keyCopyStores = mutableMapOf<String, ServerKeyCopies>()
+
+    private val server = Server(groupUuid = GROUP, version = version, memberUuids = listOf(ALICE, BOB, CAROL))
+
+    /** The server of each group a test has, by its UUID: Alice's group's, and any other a test adds. */
+    private val servers = linkedMapOf(GROUP to server)
+
+    private fun keyCopiesOf(userUuid: String) = keyCopyStores.getOrPut(userUuid) { ServerKeyCopies() }
 
     private val aliceDevice = Device(client = alice, userUuid = ALICE, mlsGroupId = creation.mlsGroupId)
     private val bobDevice = Device(client = bob, userUuid = BOB, mlsGroupId = joined(bob))
@@ -115,6 +124,8 @@ class GroupKeyAlertTest {
 
             assertEquals(BOB, alert.memberUuid)
             assertEquals(FIRST_KEY_GENERATION, alert.epoch)
+            assertEquals(update.uuid, alert.messageUuid)
+            assertContentEquals(mallory.signaturePublicKey(), alert.pinnedAtAlert)
             assertEquals(FIRST_KEY_GENERATION, aliceDevice.group().keyGeneration)
             assertEquals(FIRST_KEY_GENERATION, alice.rosterOf(mlsGroupId = creation.mlsGroupId).epoch)
             assertTrue(update.uuid in server.messagesTo(ALICE).map { it.uuid })
@@ -373,17 +384,160 @@ class GroupKeyAlertTest {
         assertTrue(server.requests.isEmpty())
     }
 
-    /** Alice adds Dave to the group, apart from her device's sync, his device standing nowhere. */
-    private suspend fun aliceSeatsDave() {
+    /**
+     * Carol pinned Mallory's key for Dave, whom Alice seats in two groups: both raise an alert. Carol
+     * verifies his key through the first, which settles the second too, whose next pass takes the
+     * Commit it refused, under the key she pinned.
+     */
+    @Test
+    fun `a member's key confirmed in one group has the Commit another group refused for it taken`() =
+        runBlocking<Unit> {
+            val (other, aliceOther) = otherGroup()
+
+            carol.pinInstead(userUuid = DAVE, signatureKey = mallory.signaturePublicKey())
+
+            aliceSeatsDave()
+            aliceSeatsDave(on = other, mlsGroupId = aliceOther)
+
+            assertNull(carolDevice.sync().failure)
+            assertEquals(setOf(GROUP, OTHER_GROUP), carolDevice.alerts.keys)
+
+            assertEquals(KeyToVerify.Waiting, carolDevice.keyToVerify())
+            assertNull(bobDevice.sync().failure)
+
+            val found = assertIs<KeyToVerify.Found>(carolDevice.keyToVerify())
+
+            assertEquals(Result.Success(Unit), carolDevice.confirm(safetyNumber = found.safetyNumber))
+
+            assertContentEquals(dave.signaturePublicKey(), carol.pinnedSignatureKey(userUuid = DAVE))
+            assertTrue(carolDevice.alerts.isEmpty())
+
+            carolDevice.sync()
+
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertEquals(2L, carolDevice.group(OTHER_GROUP).keyGeneration)
+            assertTrue(other.messagesTo(CAROL).isEmpty())
+
+            val otherGroupId = assertNotNull(carolDevice.group(OTHER_GROUP).mlsGroupId)
+
+            assertEquals(setOf(ALICE, CAROL, DAVE), carol.rosterOf(mlsGroupId = otherGroupId).memberUuids.toSet())
+        }
+
+    /**
+     * Alice's confirmation of Bob's key stops once his key is pinned, the device locking: reopened,
+     * the alert is one she settles with no digits left to compare, and finishing it has the group
+     * rejoined as the confirmation would have.
+     */
+    @Test
+    fun `a confirmation cut short after the key is pinned is finished without digits`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+        carolDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        aliceDevice.locksAsFloorIsKept = true
+
+        assertEquals(Result.Error(KeyAlertError.DeviceLocked), aliceDevice.confirm(safetyNumber = found.safetyNumber))
+
+        assertContentEquals(bob.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNotNull(aliceDevice.alerts[GROUP])
+        assertNotNull(aliceDevice.group().mlsGroupId)
+
+        assertEquals(KeyToVerify.Trusted(memberUuid = BOB), aliceDevice.keyToVerify())
+        assertEquals(Result.Success(Unit), aliceDevice.finish())
+
+        assertTrue(aliceDevice.alerts.isEmpty())
+        assertNull(aliceDevice.group().mlsGroupId)
+        assertEquals(2L, aliceDevice.floors.read(userUuid = ALICE).getValue(GROUP).minEpoch)
+        assertTrue(ALICE in server.requests)
+
+        carolDevice.sync()
+        assertNull(aliceDevice.sync().failure)
+        assertEquals(3L, aliceDevice.group().keyGeneration)
+    }
+
+    /**
+     * A key the group holds that this device pinned as the Commit was refused is nothing to verify,
+     * and nothing to confirm or finish: the Commit gave its committer another key.
+     */
+    @Test
+    fun `a key the device pinned as the Commit was refused is nothing to verify`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+
+        val alert = assertNotNull(aliceDevice.alerts[GROUP])
+
+        aliceDevice.alerts[GROUP] = GroupKeyAlertEntity(
+            groupUuid = alert.groupUuid,
+            memberUuid = alert.memberUuid,
+            epoch = alert.epoch,
+            messageUuid = alert.messageUuid,
+            pinnedAtAlert = bob.signaturePublicKey(),
+        )
+
+        assertEquals(KeyToVerify.NothingToVerify, aliceDevice.keyToVerify())
+
+        val number = alice.safetyNumberForKey(peerUserUuid = BOB, peerSignatureKey = bob.signaturePublicKey())
+
+        assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.confirm(safetyNumber = number))
+        assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.finish())
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNotNull(aliceDevice.group().mlsGroupId)
+    }
+
+    /**
+     * Alice adds Dave to the group [on] holds, her MLS group [mlsGroupId], apart from her device's
+     * sync, his device standing nowhere.
+     */
+    private suspend fun aliceSeatsDave(on: Server = server, mlsGroupId: ByteArray = creation.mlsGroupId) {
         val added = alice.addMembersTo(
-            mlsGroupId = creation.mlsGroupId,
+            mlsGroupId = mlsGroupId,
             invitees = listOf(dave.inviteeKeyPackage()),
             welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
         )
 
-        alice.applyPendingCommitIn(mlsGroupId = creation.mlsGroupId, groupUuid = GROUP)
+        alice.applyPendingCommitIn(mlsGroupId = mlsGroupId, groupUuid = on.groupUuid)
 
-        server.seats(userUuid = DAVE, commit = added.commit)
+        on.seats(userUuid = DAVE, commit = added.commit)
+    }
+
+    /**
+     * Another group of Alice's, [OTHER_GROUP], with Carol in it, each holding it as joined, Carol
+     * pinning Alice as she did for the first: its server, and Alice's MLS group.
+     */
+    private fun otherGroup(): Pair<Server, ByteArray> {
+        val created = alice.createGroup(
+            groupUuid = OTHER_GROUP,
+            invitees = listOf(carol.inviteeKeyPackage()),
+            welcomePayload = welcomePayloadOf(profileKeys = emptyMap()),
+        )
+
+        val groupKey = alice.contentKeyIn(mlsGroupId = created.mlsGroupId, groupUuid = OTHER_GROUP)
+
+        val other = Server(
+            groupUuid = OTHER_GROUP,
+            version = FIELDS.sealedAs(creator = alice, groupKey = groupKey, groupUuid = OTHER_GROUP),
+            memberUuids = listOf(ALICE, CAROL),
+        )
+
+        servers[OTHER_GROUP] = other
+
+        val carolGroup = carol.joinGroup(
+            welcome = created.welcome,
+            expectedGroupUuid = OTHER_GROUP,
+            expectedMembers = listOf(ALICE),
+            pinMembers = false,
+        ).mlsGroupId
+
+        aliceDevice.holds(held = other, mlsGroupId = created.mlsGroupId, groupKey = groupKey)
+        carolDevice.holds(held = other, mlsGroupId = carolGroup, groupKey = groupKey)
+
+        return other to created.mlsGroupId
     }
 
     /** Has [client] join Alice's group from its Welcome, pinning her, and returns their copy of it. */
@@ -399,12 +553,13 @@ class GroupKeyAlertTest {
     }
 
     /**
-     * The server as the API holds a group: its current members, those departed, its epoch, the
-     * messages it stores for each member, every Commit for the epoch it is at alone, those the owner
-     * replaced undone, the requests for a GroupInfo and the GroupInfos of the epoch it is in.
+     * The server as the API holds the group [groupUuid], Alice's, whose information is [version]: its
+     * current members, first [memberUuids], those departed, its epoch, the messages it stores for each
+     * member, every Commit for the epoch it is at alone, those the owner replaced undone, the requests
+     * for a GroupInfo and the GroupInfos of the epoch it is in.
      */
-    private inner class Server {
-        val members = mutableListOf(ALICE, BOB, CAROL)
+    private inner class Server(val groupUuid: String, private val version: SealedGroupVersion, memberUuids: List<String>) {
+        val members = memberUuids.toMutableList()
         val departed = mutableListOf<DepartedMemberDto>()
         var generation = FIRST_KEY_GENERATION
 
@@ -420,13 +575,10 @@ class GroupKeyAlertTest {
 
         private val nonces = mutableSetOf<String>()
         private val queues = mutableMapOf<String, MutableList<GroupMessageDto>>()
-        private val keyCopies = mutableMapOf<String, ServerKeyCopies>()
 
         /** Every Commit stored, by the epoch it was built in, and the message holding it. */
         private val commits = mutableListOf<Pair<Long, String>>()
         private var messageCount = 0
-
-        fun keyCopiesOf(userUuid: String) = keyCopies.getOrPut(userUuid) { ServerKeyCopies() }
 
         fun waitingFor(userUuid: String) = queues.getOrPut(userUuid) { mutableListOf() }
 
@@ -434,7 +586,7 @@ class GroupKeyAlertTest {
 
         /** Stores [message], an application message from [senderUuid], for every current member but them. */
         fun posts(message: ByteArray, senderUuid: String) {
-            val uuid = "m${++messageCount}"
+            val uuid = "${groupUuid.take(4)}-m${++messageCount}"
 
             (members - senderUuid).forEach { userUuid ->
                 waitingFor(userUuid) += groupMessageOf(uuid = uuid, senderUuid = senderUuid, message = message)
@@ -443,7 +595,7 @@ class GroupKeyAlertTest {
 
         /** Stores [commit] from [senderUuid] for every current member but them, one epoch further. */
         fun stores(commit: ByteArray, senderUuid: String, departedMemberUuids: List<String>) {
-            val uuid = "m${++messageCount}"
+            val uuid = "${groupUuid.take(4)}-m${++messageCount}"
 
             commits += generation to uuid
             generation += 1
@@ -549,8 +701,8 @@ class GroupKeyAlertTest {
 
             nonces += nonce
             previousKey?.let { links += GroupKeyLinkDto(generation = generation, publisherUuid = senderUuid, previousKey = it) }
-            keyCopiesOf(senderUuid).copies[GROUP] = keyCopy
-            keyCopiesOf(senderUuid).generations[GROUP] = generation
+            keyCopiesOf(senderUuid).copies[groupUuid] = keyCopy
+            keyCopiesOf(senderUuid).generations[groupUuid] = generation
 
             return answer
         }
@@ -609,7 +761,7 @@ class GroupKeyAlertTest {
             if (userUuid !in members) return emptyList()
 
             val listed = listedGroupOf(
-                uuid = GROUP,
+                uuid = groupUuid,
                 ownerUuid = ALICE,
                 version = version,
                 memberUuids = members.toList(),
@@ -622,21 +774,33 @@ class GroupKeyAlertTest {
     }
 
     /**
-     * One member's device, holding the group as joined, its MLS state in [mlsGroupId], with the
-     * group sync, changer, sender, rejoiner, leaver and key-change alerts every device runs, its pins
-     * changed in the library as [MlsIdentityRepository.repin][mls.MlsIdentityRepository.repin] does.
+     * One member's device, holding Alice's group as joined, its MLS state in [mlsGroupId], and any
+     * other a test has it hold, see [holds], with the group sync, changer, sender, rejoiner, leaver
+     * and key-change alerts every device runs, its pins changed in the library as
+     * [MlsIdentityRepository.repin][mls.MlsIdentityRepository.repin] does.
      */
     private inner class Device(val client: MlsClient, val userUuid: String, mlsGroupId: ByteArray) {
-        val groups = mutableMapOf(GROUP to heldGroup(mlsGroupId = mlsGroupId, groupKey = firstKey))
-        val members = mutableMapOf(GROUP to server.members.map { memberOf(it) })
-        val keys = mutableMapOf(FIRST_KEY_GENERATION to GroupKeyEntity(groupUuid = GROUP, generation = FIRST_KEY_GENERATION, groupKey = firstKey))
+        val groups = mutableMapOf(GROUP to heldGroup(groupUuid = GROUP, mlsGroupId = mlsGroupId, groupKey = firstKey))
+        val members = mutableMapOf(GROUP to server.members.map { memberOf(userUuid = it, groupUuid = GROUP) })
+
+        /** The keys this device holds of each group, by generation. */
+        val keysByGroup = mutableMapOf(
+            GROUP to mutableMapOf(
+                FIRST_KEY_GENERATION to GroupKeyEntity(groupUuid = GROUP, generation = FIRST_KEY_GENERATION, groupKey = firstKey),
+            ),
+        )
+
+        /** The keys this device holds of Alice's group, by generation. */
+        val keys: MutableMap<Long, GroupKeyEntity>
+            get() = keysOf(GROUP)
+
         val signatureKeys = mutableMapOf<String, ByteArray>()
 
         val pending = mutableMapOf<String, PendingMembershipChangeEntity>()
         val outdated = mutableMapOf<String, PendingMembershipChangeEntity>()
 
         val resends = ResendsBooked()
-        val keyCopies = server.keyCopiesOf(userUuid)
+        val keyCopies = keyCopiesOf(userUuid)
         private val groupKeyCopies = keyCopies.groupKeyCopies(groups)
 
         val alerts = mutableMapOf<String, GroupKeyAlertEntity>()
@@ -651,18 +815,36 @@ class GroupKeyAlertTest {
         /** Whether the server takes no acknowledgement, which goes as a request whose answer is lost. */
         var losesAcknowledgements = false
 
+        /** Whether the device locks, once, as a key-change alert's settling keeps the rejoin floor. */
+        var locksAsFloorIsKept = false
+
         init {
             keyCopies.copies[GROUP] = keyCopies.copyOf(groupKey = firstKey, sealedFor = GROUP, keyGeneration = FIRST_KEY_GENERATION)
             keyCopies.generations[GROUP] = FIRST_KEY_GENERATION
         }
 
+        fun keysOf(groupUuid: String): MutableMap<Long, GroupKeyEntity> = keysByGroup.getOrPut(groupUuid) { mutableMapOf() }
+
+        private fun serverOf(groupUuid: String) = servers.getValue(groupUuid)
+
+        /** Has this device hold the group of [held] as joined, its MLS state in [mlsGroupId], at its first key, [groupKey]. */
+        fun holds(held: Server, mlsGroupId: ByteArray, groupKey: ByteArray) {
+            groups[held.groupUuid] = heldGroup(groupUuid = held.groupUuid, mlsGroupId = mlsGroupId, groupKey = groupKey)
+            members[held.groupUuid] = held.members.map { memberOf(userUuid = it, groupUuid = held.groupUuid) }
+            keysOf(held.groupUuid)[FIRST_KEY_GENERATION] =
+                GroupKeyEntity(groupUuid = held.groupUuid, generation = FIRST_KEY_GENERATION, groupKey = groupKey)
+            keyCopies.copies[held.groupUuid] =
+                keyCopies.copyOf(groupKey = groupKey, sealedFor = held.groupUuid, keyGeneration = FIRST_KEY_GENERATION)
+            keyCopies.generations[held.groupUuid] = FIRST_KEY_GENERATION
+        }
+
         private val sender = GroupMembershipSender(
             addMembers = { _, _ -> error("Nobody adds anybody through a device here.") },
             removeMembers = { _, _ -> error("Nobody removes anybody by hand here.") },
-            removeDeparted = { _, body -> server.removeDeparted(senderUuid = userUuid, body = body) },
-            replaceCommit = { _, body -> server.replace(senderUuid = userUuid, body = body) },
-            rejoin = { _, body -> server.rejoin(senderUuid = userUuid, body = body) },
-            selfUpdate = { _, body -> server.selfUpdate(senderUuid = userUuid, body = body) },
+            removeDeparted = { groupUuid, body -> serverOf(groupUuid).removeDeparted(senderUuid = userUuid, body = body) },
+            replaceCommit = { groupUuid, body -> serverOf(groupUuid).replace(senderUuid = userUuid, body = body) },
+            rejoin = { groupUuid, body -> serverOf(groupUuid).rejoin(senderUuid = userUuid, body = body) },
+            selfUpdate = { groupUuid, body -> serverOf(groupUuid).selfUpdate(senderUuid = userUuid, body = body) },
             group = { groups[it] },
             listPending = { pending.values + outdated.values },
             dropPending = { pending.remove(it) },
@@ -679,7 +861,7 @@ class GroupKeyAlertTest {
             recordSignatureKeys = ::record,
             rebuildWakeList = {},
             takeCommittedKey = { key, _ ->
-                keys[key.generation] = key
+                keysOf(key.groupUuid)[key.generation] = key
                 groups[key.groupUuid] = groups.getValue(key.groupUuid).with(key = key)
                 pending.remove(key.groupUuid)
             },
@@ -731,9 +913,9 @@ class GroupKeyAlertTest {
             group = { groups[it] },
             hasPendingChange = { it in pending || it in outdated },
             isAwaitingConfirmation = { it in confirmations },
-            listGroupInfos = { server.groupInfos(userUuid = userUuid) },
-            groupInfoOf = { _, publisherUuid -> server.groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
-            publishGroupInfo = { _, groupInfo -> server.publish(userUuid = userUuid, groupInfo = groupInfo) },
+            listGroupInfos = { groupUuid -> serverOf(groupUuid).groupInfos(userUuid = userUuid) },
+            groupInfoOf = { groupUuid, publisherUuid -> serverOf(groupUuid).groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
+            publishGroupInfo = { groupUuid, groupInfo -> serverOf(groupUuid).publish(userUuid = userUuid, groupInfo = groupInfo) },
             saveRejoin = { mlsGroupId, change, confirmation ->
                 groups[change.groupUuid] = groups.getValue(change.groupUuid).with(mlsGroupId = mlsGroupId)
                 pending[change.groupUuid] = change
@@ -745,17 +927,17 @@ class GroupKeyAlertTest {
 
         private val keyLinks = GroupKeyLinks(
             keysOwingLinks = {
-                keys.values.filter { key ->
+                keysByGroup.values.flatMap { it.values }.filter { key ->
                     key.isLinkOwed && key.groupUuid !in confirmations &&
                         groups[key.groupUuid]?.let { !it.isLeft && it.mlsGroupId != null } == true
                 }
             },
-            heldKeys = { groupUuid -> keys.values.filter { it.groupUuid == groupUuid } },
-            keyLinks = { server.links(userUuid = userUuid) },
-            publishKeyLink = { _, generation, previousKey ->
-                server.publishLink(userUuid = userUuid, generation = generation, previousKey = previousKey)
+            heldKeys = { groupUuid -> keysOf(groupUuid).values.toList() },
+            keyLinks = { groupUuid -> serverOf(groupUuid).links(userUuid = userUuid) },
+            publishKeyLink = { groupUuid, generation, previousKey ->
+                serverOf(groupUuid).publishLink(userUuid = userUuid, generation = generation, previousKey = previousKey)
             },
-            markLinkSeen = { _, generation -> keys[generation] = keys.getValue(generation).linkSeen() },
+            markLinkSeen = { groupUuid, generation -> keysOf(groupUuid)[generation] = keysOf(groupUuid).getValue(generation).linkSeen() },
         )
 
         private val groupSync: GroupSync = GroupSync(
@@ -765,20 +947,20 @@ class GroupKeyAlertTest {
             openKeyCopies = { Result.Success(emptyMap()) },
             putUpKeyCopies = groupKeyCopies::putUp,
             restoreContacts = { Result.Success(Unit) },
-            listGroups = { Result.Success(server.listing(userUuid = userUuid)) },
+            listGroups = { Result.Success(listing()) },
             storedGroups = { groups.values.toList() },
             declinedGroups = { emptyList() },
-            listMessages = { Result.Success(ListGroupMessagesResponse(messages = server.messagesTo(userUuid))) },
-            acknowledge = { _, messageUuids ->
+            listMessages = { groupUuid -> Result.Success(ListGroupMessagesResponse(messages = serverOf(groupUuid).messagesTo(userUuid))) },
+            acknowledge = { groupUuid, messageUuids ->
                 if (losesAcknowledgements) {
                     Result.Error(NetworkError.REQUEST_TIMEOUT)
                 } else {
-                    server.waitingFor(userUuid).removeAll { it.uuid in messageUuids }
+                    serverOf(groupUuid).waitingFor(userUuid).removeAll { it.uuid in messageUuids }
                     Result.Success(Unit)
                 }
             },
             leave = { error("Nobody declines anything here.") },
-            keyLinks = { server.links(userUuid = userUuid) },
+            keyLinks = { groupUuid -> serverOf(groupUuid).links(userUuid = userUuid) },
             isUnblockedContact = { true },
             client = { Result.Success(client) },
             save = { _, _, _, _ -> error("Nobody joins anything here.") },
@@ -786,7 +968,7 @@ class GroupKeyAlertTest {
             replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
             recordSignatureKeys = ::record,
             takeKeys = { groupUuid, taken ->
-                taken.forEach { keys[it.generation] = it }
+                taken.forEach { keysOf(groupUuid)[it.generation] = it }
 
                 val newest = taken.maxBy { it.generation }
                 val held = groups.getValue(groupUuid)
@@ -806,7 +988,7 @@ class GroupKeyAlertTest {
             settleUnlisted = sender::settleUnlisted,
             keyOf = { _, _, _ -> error("Nobody edits anything here.") },
             checkKeyLinks = keyLinks::check,
-            requestRejoin = { server.requestRejoin(userUuid = userUuid) },
+            requestRejoin = { groupUuid -> serverOf(groupUuid).requestRejoin(userUuid = userUuid) },
             rejoinRestored = rejoiner::rejoinUnderGroupsLock,
             publishGroupInfos = rejoiner::publishUnderGroupsLock,
             recordMissingSignatureKeys = rejoiner::recordMissingSignatureKeys,
@@ -827,11 +1009,11 @@ class GroupKeyAlertTest {
             handOutProfileKey = { Result.Success(Unit) },
             keyAlertedGroups = { alerts.keys.toList() },
             recordKeyAlert = { alert -> (alert.groupUuid !in alerts).also { if (it) alerts[alert.groupUuid] = alert } },
-            takenCommit = { _, generation -> keys[generation] },
+            takenCommit = { groupUuid, generation -> keysOf(groupUuid)[generation] },
             keepRejoinFloor = rejoinFloors::keepFor,
             forgetReplacedBranch = { groupUuid, epoch ->
-                keys.keys.removeAll { it > epoch }
-                groups[groupUuid] = groups.getValue(groupUuid).with(key = keys.getValue(epoch), mlsGroupId = null)
+                keysOf(groupUuid).keys.removeAll { it > epoch }
+                groups[groupUuid] = groups.getValue(groupUuid).with(key = keysOf(groupUuid).getValue(epoch), mlsGroupId = null)
             },
             rebuildWakeList = {},
             now = { 0L },
@@ -848,7 +1030,7 @@ class GroupKeyAlertTest {
             rebuildWakeList = {},
             client = { Result.Success(client) },
             deleteKeyCopy = { Result.Success(Unit) },
-            sendLeave = { server.leave(userUuid = userUuid) },
+            sendLeave = { groupUuid -> serverOf(groupUuid).leave(userUuid = userUuid) },
             forgetOwedLeave = {},
             resendScheduler = resends,
         )
@@ -858,6 +1040,9 @@ class GroupKeyAlertTest {
             alert = { alerts[it] },
             alertAsFlow = { flowOf(alerts[it]) },
             deleteAlert = { alerts.remove(it) },
+            deleteOtherAlerts = { memberUuid, groupUuid ->
+                alerts.values.removeAll { it.memberUuid == memberUuid && it.groupUuid != groupUuid }
+            },
             group = { groups[it] },
             displayName = { flowOf(null) },
             verifiedSafetyNumber = { null },
@@ -875,11 +1060,15 @@ class GroupKeyAlertTest {
                 vaultRepins += Triple(peerUuid, cleared, pinned)
                 Result.Success(Unit)
             },
-            listGroups = { Result.Success(server.listing(userUuid = userUuid)) },
-            listGroupInfos = { server.groupInfos(userUuid = userUuid) },
-            groupInfoOf = { _, publisherUuid -> server.groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
-            requestRejoin = { server.requestRejoin(userUuid = userUuid) },
-            keepRejoinFloor = rejoinFloors::keepFor,
+            listGroups = { Result.Success(listing()) },
+            listGroupInfos = { groupUuid -> serverOf(groupUuid).groupInfos(userUuid = userUuid) },
+            groupInfoOf = { groupUuid, publisherUuid -> serverOf(groupUuid).groupInfoOf(userUuid = userUuid, publisherUuid = publisherUuid) },
+            requestRejoin = { groupUuid -> serverOf(groupUuid).requestRejoin(userUuid = userUuid) },
+            keepRejoinFloor = { groupUuid, minEpoch ->
+                check(!locksAsFloorIsKept.also { locksAsFloorIsKept = false }) { "The device is locked." }
+
+                rejoinFloors.keepFor(groupUuid = groupUuid, minEpoch = minEpoch)
+            },
             forgetForRejoin = { groupUuid ->
                 groups[groupUuid] = groups.getValue(groupUuid).with(mlsGroupId = null)
                 pending.remove(groupUuid)
@@ -891,20 +1080,26 @@ class GroupKeyAlertTest {
 
         suspend fun sync(): GroupSyncPass = groupSync.sync(contactsTakenIn = true)
 
-        /** Renews the user's leaf in the group, as the sync does once it is due. */
-        suspend fun renew() {
+        /** Every group this device holds, as the servers of those it is still a member of list them. */
+        private fun listing(): List<GroupDto> = servers.values.flatMap { it.listing(userUuid = userUuid) }
+
+        /** Renews the user's leaf in the group [groupUuid], as the sync does once it is due. */
+        suspend fun renew(groupUuid: String = GROUP) {
             assertEquals(
                 Result.Success(MembershipChangeOutcome.MADE),
-                withGroupsLock { changer.renewLeafUnderGroupsLock(groupUuid = GROUP) },
+                withGroupsLock { changer.renewLeafUnderGroupsLock(groupUuid = groupUuid) },
             )
         }
 
         suspend fun remove(userUuid: String) = changer.remove(groupUuid = GROUP, userUuids = setOf(userUuid))
 
-        suspend fun keyToVerify(): KeyToVerify =
-            assertIs<Result.Success<KeyToVerify>>(keyAlerts.keyToVerify(groupUuid = GROUP)).data
+        suspend fun keyToVerify(groupUuid: String = GROUP): KeyToVerify =
+            assertIs<Result.Success<KeyToVerify>>(keyAlerts.keyToVerify(groupUuid = groupUuid)).data
 
-        suspend fun confirm(safetyNumber: String) = keyAlerts.confirm(groupUuid = GROUP, safetyNumber = safetyNumber)
+        suspend fun confirm(safetyNumber: String, groupUuid: String = GROUP) =
+            keyAlerts.confirm(groupUuid = groupUuid, safetyNumber = safetyNumber)
+
+        suspend fun finish(groupUuid: String = GROUP) = keyAlerts.finish(groupUuid = groupUuid)
 
         suspend fun reject() = keyAlerts.reject(groupUuid = GROUP)
 
@@ -918,7 +1113,7 @@ class GroupKeyAlertTest {
             )
         }
 
-        fun group() = groups.getValue(GROUP)
+        fun group(groupUuid: String = GROUP) = groups.getValue(groupUuid)
 
         private fun record(recorded: List<GroupMemberSignatureKeyEntity>) {
             recorded.forEach { signatureKeys[it.userUuid] = it.signatureKey }
@@ -932,8 +1127,8 @@ private fun MlsClient.pinInstead(userUuid: String, signatureKey: ByteArray) {
     pinIdentity(userUuid = userUuid, signatureKey = signatureKey)
 }
 
-private fun heldGroup(mlsGroupId: ByteArray, groupKey: ByteArray) = GroupEntity(
-    uuid = GROUP,
+private fun heldGroup(groupUuid: String, mlsGroupId: ByteArray, groupKey: ByteArray) = GroupEntity(
+    uuid = groupUuid,
     title = FIELDS.title,
     description = FIELDS.description,
     currency = FIELDS.currency,
@@ -947,7 +1142,8 @@ private fun heldGroup(mlsGroupId: ByteArray, groupKey: ByteArray) = GroupEntity(
     handedProfileKeyHash = null,
 )
 
-private fun memberOf(userUuid: String) = GroupMemberEntity(userUuid = userUuid, groupUuid = GROUP, isAdmin = userUuid == ALICE)
+private fun memberOf(userUuid: String, groupUuid: String) =
+    GroupMemberEntity(userUuid = userUuid, groupUuid = groupUuid, isAdmin = userUuid == ALICE)
 
 private fun GroupEntity.with(
     key: GroupKeyEntity? = null,

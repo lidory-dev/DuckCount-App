@@ -86,6 +86,7 @@ fun GroupKeyVerificationScreen(
             },
             isWorking = state.isWorking,
             onConfirm = viewModel::confirm,
+            onFinish = viewModel::finish,
             onReject = viewModel::reject,
             onCheckAgain = viewModel::checkAgain,
         )

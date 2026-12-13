@@ -79,6 +79,7 @@ fun ContactKeyVerificationScreen(
             rejectConfirmation = stringResource(R.string.contact_key_change_block_confirmation, name),
             isWorking = state.isWorking,
             onConfirm = viewModel::confirm,
+            onFinish = viewModel::finish,
             onReject = viewModel::reject,
             onCheckAgain = viewModel::checkAgain,
         )

@@ -400,7 +400,13 @@ class DirectMessageSync internal constructor(
                 if (reading.peerUuid != message.senderUserUuid) return Delivery.Settled
 
                 recordKeyAlert(
-                    ChannelKeyAlertEntity(peerUuid = reading.peerUuid, mlsGroupId = mlsGroupId, epoch = reading.epoch),
+                    ChannelKeyAlertEntity(
+                        peerUuid = reading.peerUuid,
+                        mlsGroupId = mlsGroupId,
+                        epoch = reading.epoch,
+                        messageUuid = message.uuid,
+                        pinnedAtAlert = reading.pinned,
+                    ),
                 )
 
                 Delivery.Held

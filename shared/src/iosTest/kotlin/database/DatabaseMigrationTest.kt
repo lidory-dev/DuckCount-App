@@ -249,8 +249,16 @@ class DatabaseMigrationTest {
             assertFalse(key.isOwnCommit)
             assertTrue(database.keyAlertDao.getAlertedGroupUuids().isEmpty())
 
-            assertTrue(database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 2)))
-            assertFalse(database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = CAROL, epoch = 3)))
+            assertTrue(
+                database.keyAlertDao.recordGroupAlert(
+                    GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 2, messageUuid = "m1", pinnedAtAlert = null),
+                ),
+            )
+            assertFalse(
+                database.keyAlertDao.recordGroupAlert(
+                    GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = CAROL, epoch = 3, messageUuid = "m2", pinnedAtAlert = null),
+                ),
+            )
             assertEquals(BOB, database.keyAlertDao.getGroupAlert(groupUuid = GROUP)?.memberUuid)
         } finally {
             database.close()

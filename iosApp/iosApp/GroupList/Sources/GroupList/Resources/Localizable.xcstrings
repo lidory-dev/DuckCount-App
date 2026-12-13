@@ -991,6 +991,16 @@
         }
       }
     },
+    "Finish" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminer"
+          }
+        }
+      }
+    },
     "Group history" : {
       "localizations" : {
         "fr" : {
@@ -1753,6 +1763,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vous devez %2$@ à %1$@"
+          }
+        }
+      }
+    },
+    "Your phone already trusts this key for %@: you verified it before. There’s nothing more to compare." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone fait déjà confiance à cette clé pour %@ : vous l’avez déjà vérifiée. Il n’y a plus rien à comparer."
           }
         }
       }

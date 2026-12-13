@@ -231,6 +231,16 @@
         }
       }
     },
+    "Finish" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminer"
+          }
+        }
+      }
+    },
     "If the digits match, this key replaces %@’s key everywhere on this phone: any other group or conversation still holding the old one will ask you again." : {
       "localizations" : {
         "fr" : {
@@ -797,6 +807,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre conversation avec %@ sera supprimée, et cette personne sera bloquée sur ce téléphone. Votre téléphone garde la clé qu’il connaissait pour elle."
+          }
+        }
+      }
+    },
+    "Your phone already trusts this key for %@: you verified it before. There’s nothing more to compare." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone fait déjà confiance à cette clé pour %@ : vous l’avez déjà vérifiée. Il n’y a plus rien à comparer."
           }
         }
       }

@@ -1026,7 +1026,7 @@ class GroupSync internal constructor(
             .orEmpty()
 
         reading.keyChange?.let { keyChange ->
-            recordKeyAlert(GroupKeyAlertEntity(groupUuid = group.uuid, memberUuid = keyChange.memberUuid, epoch = keyChange.epoch))
+            recordKeyAlert(keyChange.alertIn(groupUuid = group.uuid))
         }
 
         reading.replacedEpoch?.let { replacedEpoch ->
@@ -1328,12 +1328,25 @@ class GroupSync internal constructor(
                     )
                 }
 
-                is GroupMessageReading.KeyChanged -> return readingOf(
-                    isRemoved = false,
-                    removerUuid = null,
-                    failure = null,
-                    keyChange = KeyChange(memberUuid = reading.memberUuid, epoch = reading.epoch),
-                )
+                is GroupMessageReading.KeyChanged -> {
+                    val pinned = try {
+                        client.pinnedSignatureKeyFor(peerUuid = reading.memberUuid)
+                    } catch (_: MlsException) {
+                        return readingOf(isRemoved = false, removerUuid = null, failure = GroupSyncError.Storage)
+                    }
+
+                    return readingOf(
+                        isRemoved = false,
+                        removerUuid = null,
+                        failure = null,
+                        keyChange = KeyChange(
+                            memberUuid = reading.memberUuid,
+                            epoch = reading.epoch,
+                            messageUuid = message.uuid,
+                            pinned = pinned,
+                        ),
+                    )
+                }
 
                 GroupMessageReading.Ignored -> Unit
 
@@ -2593,7 +2606,7 @@ class GroupSync internal constructor(
         kept.caughtUp.keyChange?.let { keyChange ->
             behind += group.uuid
 
-            recordKeyAlert(GroupKeyAlertEntity(groupUuid = group.uuid, memberUuid = keyChange.memberUuid, epoch = keyChange.epoch))
+            recordKeyAlert(keyChange.alertIn(groupUuid = group.uuid))
         }
 
         // Not from a group the user was removed from again, as [drain] does not. The Welcome's
@@ -3209,8 +3222,21 @@ private class GroupReading(
     val replacedEpoch: Long?,
 )
 
-/** A key-change alert raised by a Commit built in [epoch], naming [memberUuid], see [GroupMessageReading.KeyChanged]. */
-private class KeyChange(val memberUuid: String, val epoch: Long)
+/**
+ * A key-change alert raised by a Commit built in [epoch], held in the message [messageUuid], naming
+ * [memberUuid], for whom this device pinned [pinned] then, see [GroupMessageReading.KeyChanged].
+ */
+private class KeyChange(val memberUuid: String, val epoch: Long, val messageUuid: String, val pinned: ByteArray?) {
+
+    /** The alert it raises in the group [groupUuid], see [GroupKeyAlertEntity]. */
+    fun alertIn(groupUuid: String) = GroupKeyAlertEntity(
+        groupUuid = groupUuid,
+        memberUuid = memberUuid,
+        epoch = epoch,
+        messageUuid = messageUuid,
+        pinnedAtAlert = pinned,
+    )
+}
 
 /**
  * The Commit this device took for an epoch, which led it to the next, see [GroupKeyEntity]: of

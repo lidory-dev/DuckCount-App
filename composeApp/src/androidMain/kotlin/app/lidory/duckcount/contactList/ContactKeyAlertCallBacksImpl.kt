@@ -31,6 +31,9 @@ class ContactKeyAlertCallBacksImpl(
     override suspend fun confirmKey(userUuid: String, safetyNumber: String): KeyChangeOutcome =
         settled(channelKeyAlerts.confirm(peerUuid = userUuid, safetyNumber = safetyNumber).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
 
+    override suspend fun finishKey(userUuid: String): KeyChangeOutcome =
+        settled(channelKeyAlerts.finish(peerUuid = userUuid).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
+
     override suspend fun rejectKey(userUuid: String): KeyChangeOutcome =
         settled(channelKeyAlerts.reject(peerUuid = userUuid).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
 

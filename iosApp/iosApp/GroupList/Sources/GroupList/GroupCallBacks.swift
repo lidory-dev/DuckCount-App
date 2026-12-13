@@ -113,6 +113,10 @@ public protocol GroupCallBacks: AnyObject {
     /// trusted from then on, and the group rejoined under it. Returns nil once settled.
     func confirmKey(groupId: String, safetyNumber: String) async -> KeyChangeFailure?
 
+    /// Settles the group's alert whose key the user verified already, as `confirmKey` does. Returns
+    /// nil once settled.
+    func finishKey(groupId: String) async -> KeyChangeFailure?
+
     /// Settles the group's alert as the user found the key not the member's, or had none to verify:
     /// they leave the group, or, its creator, remove the member. Returns nil once settled.
     func rejectKey(groupId: String) async -> KeyChangeFailure?
@@ -132,6 +136,10 @@ public extension GroupCallBacks {
     }
 
     func confirmKey(groupId: String, safetyNumber: String) async -> KeyChangeFailure? {
+        .unknown
+    }
+
+    func finishKey(groupId: String) async -> KeyChangeFailure? {
         .unknown
     }
 

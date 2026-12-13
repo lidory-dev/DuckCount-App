@@ -21,6 +21,12 @@ interface ContactKeyAlertCallBacks {
      */
     suspend fun confirmKey(userUuid: String, safetyNumber: String): KeyChangeOutcome
 
+    /**
+     * Settles the alert of the conversation with [userUuid] whose key the user verified already, see
+     * [app.lidory.duckcount.android.ui.composable.KeyChangeCheck.Trusted], as [confirmKey] does.
+     */
+    suspend fun finishKey(userUuid: String): KeyChangeOutcome
+
     /** Settles the alert as the user found the key not theirs: the conversation goes, and [userUuid] is blocked. */
     suspend fun rejectKey(userUuid: String): KeyChangeOutcome
 }

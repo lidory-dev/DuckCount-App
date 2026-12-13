@@ -14,6 +14,7 @@ import app.lidory.duckcount.android.ui.R as androidUiR
 fun Result<KeyToVerify, KeyAlertError>.toKeyChangeCheck(isOnline: Boolean): KeyChangeCheck = when (this) {
     is Result.Success -> when (val read = data) {
         is KeyToVerify.Found -> KeyChangeCheck.Found(safetyNumber = read.safetyNumber, wasVerified = read.wasVerified)
+        is KeyToVerify.Trusted -> KeyChangeCheck.Trusted
         KeyToVerify.Waiting -> KeyChangeCheck.Waiting
         KeyToVerify.NothingToVerify -> KeyChangeCheck.NothingToVerify
     }

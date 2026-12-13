@@ -49,11 +49,13 @@ internal sealed interface ChannelMessageReading {
 
     /**
      * The peer's update of their own leaf, built in [epoch], refused for their leaf holding another
-     * key than the one this device pinned for them, [peerUuid], see
+     * key than the one this device pinned for them, [peerUuid], [pinned], see
      * [MlsException.IdentityKeyMismatch]: a key-change alert, see `channel.ChannelKeyAlerts`. Nothing
      * was stored, and the message can be read once the user pins the key their leaf holds.
+     *
+     * A plain class rather than a data class: its byte array would compare by identity.
      */
-    class KeyChanged(val peerUuid: String, val epoch: Long) : ChannelMessageReading
+    class KeyChanged(val peerUuid: String, val epoch: Long, val pinned: ByteArray?) : ChannelMessageReading
 
     /**
      * The message will never be read: it is malformed, it is a Commit other than the peer's update
@@ -103,9 +105,17 @@ internal suspend fun MlsClient.readChannelMessage(
         return when {
             exception.isRetryable() -> ChannelMessageReading.Retry
 
-            exception is MlsException.IdentityKeyMismatch -> commitEpochOf(message = message)
-                ?.let { ChannelMessageReading.KeyChanged(peerUuid = exception.v1, epoch = it) }
-                ?: ChannelMessageReading.Unreadable
+            exception is MlsException.IdentityKeyMismatch -> {
+                val epoch = commitEpochOf(message = message) ?: return ChannelMessageReading.Unreadable
+
+                val pinned = try {
+                    pinnedSignatureKeyFor(peerUuid = exception.v1)
+                } catch (_: MlsException) {
+                    return ChannelMessageReading.Retry
+                }
+
+                ChannelMessageReading.KeyChanged(peerUuid = exception.v1, epoch = epoch, pinned = pinned)
+            }
 
             else -> ChannelMessageReading.Unreadable
         }

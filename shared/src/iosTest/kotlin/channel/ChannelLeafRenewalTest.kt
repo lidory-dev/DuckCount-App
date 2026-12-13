@@ -4,13 +4,16 @@ import androidx.room.Room
 import authenticationUtils.SessionExpiry
 import androidx.sqlite.driver.NativeSQLiteDriver
 import database.AppDatabase
+import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.DirectChannelEntity
+import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.IdentityConflictEntity
 import database.data.remote.ChannelCommitAnswer
 import database.data.remote.DirectMessageDto
 import database.data.remote.ListDirectMessagesResponse
 import database.data.remote.MessageLimitScope
 import database.data.remote.SendDirectMessageBody
+import group.KeyAlertError
 import group.KeyToVerify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -67,6 +70,8 @@ private const val DAVE = "44444444-4444-4444-4444-444444444444"
 private const val MALLORY = "77777777-7777-7777-7777-777777777777"
 
 private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+private const val OTHER_GROUP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+private const val THIRD_GROUP = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 
 /**
  * What the direct-message syncs of Alice and Bob make of the updates of their own leaves in the
@@ -963,6 +968,8 @@ class ChannelLeafRenewalTest {
 
         assertContentEquals(channel, alert.mlsGroupId)
         assertEquals(firstEpoch, alert.epoch)
+        assertEquals(update.uuid, alert.messageUuid)
+        assertContentEquals(mallory.signaturePublicKey(), alert.pinnedAtAlert)
         assertEquals(firstEpoch, alice.rosterOf(mlsGroupId = channel).epoch)
         assertTrue(update.uuid !in aliceDevice.acknowledged)
         assertEquals(2, server.waitingFor(ALICE).size)
@@ -1015,6 +1022,116 @@ class ChannelLeafRenewalTest {
         assertIs<Result.Success<Unit>>(aliceDevice.sync())
         assertEquals(listOf("after Bob's update", "after Alice's confirmation"), aliceDevice.offered)
         assertTrue(server.waitingFor(ALICE).isEmpty())
+    }
+
+    /**
+     * Alice confirmed Bob's key through their channel's alert: every group alert naming him goes
+     * with it, for each group to read the Commit it refused again, and those naming anybody else stay.
+     */
+    @Test
+    fun `a peer's key confirmed in the channel has every group alert naming them go`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        aliceDevice.recordGroupAlert(groupUuid = GROUP, memberUuid = BOB)
+        aliceDevice.recordGroupAlert(groupUuid = OTHER_GROUP, memberUuid = BOB)
+        aliceDevice.recordGroupAlert(groupUuid = THIRD_GROUP, memberUuid = CAROL)
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber))
+
+        assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+        assertEquals(listOf(THIRD_GROUP), aliceDevice.database.keyAlertDao.getAlertedGroupUuids())
+    }
+
+    /**
+     * Alice confirmed Bob's key through a group's alert, which pins it and has every other alert
+     * naming him go, as `group.GroupKeyAlerts.confirm` does: the channel's among them, the update it
+     * held is read, and what Bob sent after it.
+     */
+    @Test
+    fun `a peer's key confirmed in a group has the channel's alert go and the update it held read`() =
+        runBlocking<Unit> {
+            alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+            aliceDevice.holdChannel(dueAt = now)
+            bobDevice.holdChannel(dueAt = now)
+            bobDevice.sync()
+            bobDevice.send(text = "after Bob's update")
+            aliceDevice.sync()
+
+            aliceDevice.recordGroupAlert(groupUuid = GROUP, memberUuid = BOB)
+            aliceDevice.recordGroupAlert(groupUuid = OTHER_GROUP, memberUuid = BOB)
+
+            alice.pinInstead(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+            aliceDevice.database.keyAlertDao.deleteOtherAlertsNaming(memberUuid = BOB, groupUuid = GROUP)
+
+            assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+            assertEquals(listOf(GROUP), aliceDevice.database.keyAlertDao.getAlertedGroupUuids())
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(listOf("after Bob's update"), aliceDevice.offered)
+            assertTrue(alice.rosterOf(mlsGroupId = channel).epoch > firstEpoch)
+            assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+        }
+
+    /**
+     * Alice's confirmation of Bob's key stopped once it was pinned, as a process that died there
+     * leaves it: the alert is one she settles with no digits left to compare, and finishing it has
+     * the channel read on.
+     */
+    @Test
+    fun `a channel confirmation cut short after the key is pinned is finished without digits`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        bobDevice.send(text = "after Bob's update")
+        aliceDevice.sync()
+
+        alice.pinInstead(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+        assertEquals(KeyToVerify.Trusted(memberUuid = BOB), aliceDevice.keyToVerify())
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.finish(peerUuid = BOB))
+        assertNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+        assertEquals(listOf("after Bob's update"), aliceDevice.offered)
+    }
+
+    /** A key the channel holds that this device pinned as the update was refused is nothing to verify, nor to finish. */
+    @Test
+    fun `a key the device pinned as the peer's update was refused is nothing to verify`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        aliceDevice.holdChannel(dueAt = now)
+        bobDevice.holdChannel(dueAt = now)
+        bobDevice.sync()
+        aliceDevice.sync()
+
+        val alert = assertNotNull(aliceDevice.database.keyAlertDao.getChannelAlert(peerUuid = BOB))
+
+        aliceDevice.database.keyAlertDao.deleteChannelAlert(peerUuid = BOB)
+        aliceDevice.database.keyAlertDao.recordChannelAlert(
+            ChannelKeyAlertEntity(
+                peerUuid = BOB,
+                mlsGroupId = alert.mlsGroupId,
+                epoch = alert.epoch,
+                messageUuid = alert.messageUuid,
+                pinnedAtAlert = bob.signaturePublicKey(),
+            ),
+        )
+
+        assertEquals(KeyToVerify.NothingToVerify, aliceDevice.keyToVerify())
+        assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.keyAlerts.finish(peerUuid = BOB))
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
     }
 
     /** Alice found Bob's key not genuine: the pin stays, the channel goes, and Bob is blocked. */
@@ -1273,7 +1390,7 @@ class ChannelLeafRenewalTest {
         val keyAlerts = ChannelKeyAlerts(
             alert = database.keyAlertDao::getChannelAlert,
             alertAsFlow = database.keyAlertDao::getChannelAlertAsFlow,
-            deleteAlert = database.keyAlertDao::deleteChannelAlert,
+            deleteAlerts = database.keyAlertDao::deleteAlertsNaming,
             displayName = { flowOf(null) },
             verifiedSafetyNumber = { null },
             client = { Result.Success(client) },
@@ -1290,6 +1407,19 @@ class ChannelLeafRenewalTest {
         )
 
         suspend fun sync() = directMessageSync.sync()
+
+        /** Records a key-change alert in the group [groupUuid] naming [memberUuid], as the group sync does. */
+        suspend fun recordGroupAlert(groupUuid: String, memberUuid: String) {
+            database.keyAlertDao.recordGroupAlert(
+                GroupKeyAlertEntity(
+                    groupUuid = groupUuid,
+                    memberUuid = memberUuid,
+                    epoch = 1,
+                    messageUuid = "$groupUuid-commit",
+                    pinnedAtAlert = mallory.signaturePublicKey(),
+                ),
+            )
+        }
 
         suspend fun keyToVerify(): KeyToVerify =
             assertIs<Result.Success<KeyToVerify>>(keyAlerts.keyToVerify(peerUuid = peerUuid)).data

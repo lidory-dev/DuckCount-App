@@ -101,6 +101,15 @@ class ContactManagement(
             .also { if (it == null) foregroundSync.sync() }
 
     /**
+     * Settles the alert of the conversation with [userUuid] whose key the user verified already, see
+     * [ChannelKeyAlerts.finish], then syncs, which reads what they sent since: null once settled.
+     */
+    suspend fun finishKey(userUuid: String): KeyChangeFailure? =
+        channelKeyAlerts.finish(peerUuid = userUuid)
+            .toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
+            .also { if (it == null) foregroundSync.sync() }
+
+    /**
      * Settles the alert of the conversation with [userUuid] as the user found the key not genuine,
      * see [ChannelKeyAlerts.reject]: the conversation goes, and they are blocked. Null once settled.
      */

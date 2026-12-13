@@ -910,7 +910,9 @@ class GroupDaoTest {
         withInMemoryDatabase { database ->
             database.groupDao.insert(groupOf(GROUP))
             database.groupDao.upsertMembershipChange(changeOf(kind = MembershipChangeKind.SELF_UPDATE, commitEpoch = 1))
-            database.keyAlertDao.recordGroupAlert(GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 1))
+            database.keyAlertDao.recordGroupAlert(
+                GroupKeyAlertEntity(groupUuid = GROUP, memberUuid = BOB, epoch = 1, messageUuid = "m1", pinnedAtAlert = null),
+            )
 
             assertTrue(database.groupDao.hasKeyAlert(groupUuid = GROUP))
 

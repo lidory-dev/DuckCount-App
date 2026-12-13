@@ -13,7 +13,9 @@ import androidx.room.PrimaryKey
  * The group is read no further while it lasts, the Commit left unacknowledged on the server, and
  * nothing is written in it, see `group.GroupSync`. It goes once the user settles it: the key
  * found genuine, the group is rejoined under the new pin; found not, the user leaves the group, or,
- * its creator, removes the member. A log-out takes it, the group with it.
+ * its creator, removes the member. It goes too once the user confirms the member's key through
+ * another alert naming them, the group read again then, the Commit taken under the new pin or
+ * raising an alert anew. A log-out takes it, the group with it.
  */
 @Entity
 class GroupKeyAlertEntity(
@@ -28,6 +30,19 @@ class GroupKeyAlertEntity(
      */
     val epoch: Long,
 
+    /**
+     * The message holding the refused Commit, left unacknowledged on the server: once the server no
+     * longer lists it, it reverted the Commit for its owner's replacement, see `group.GroupSync`.
+     */
+    val messageUuid: String,
+
+    /**
+     * The key this device pinned for [memberUuid] when the Commit was refused, null had it none: a
+     * key found equal to it is nothing to verify, and one equal to the pin since, but not to it, is
+     * one the user verified already, see `group.GroupKeyAlerts.keyToVerify`.
+     */
+    val pinnedAtAlert: ByteArray?,
+
     /** Whether the user was told of it in a notification, see `group.KeyChangeAnnouncements`. */
     val isAnnounced: Boolean = false,
 )
@@ -41,7 +56,8 @@ class GroupKeyAlertEntity(
  * Nothing from them is read while it lasts, their messages left on the server unacknowledged, see
  * `message.DirectMessageSync`. It goes once the user settles it: the key found genuine and pinned,
  * the channel is kept and what they sent is read, the update held passing the pin then; found not,
- * the channel is deleted and the peer blocked, see [IdentityConflictEntity]. A log-out takes it.
+ * the channel is deleted and the peer blocked, see [IdentityConflictEntity]. It goes too once the
+ * user confirms the peer's key through another alert naming them. A log-out takes it.
  *
  * A plain class rather than a data class: its byte array would compare by identity.
  */
@@ -54,6 +70,15 @@ class ChannelKeyAlertEntity(
 
     /** The epoch the refused update was built in. */
     val epoch: Long,
+
+    /** The message holding the refused update, left unacknowledged on the server with what came after it. */
+    val messageUuid: String,
+
+    /**
+     * The key this device pinned for [peerUuid] when the update was refused, null had it none, see
+     * [GroupKeyAlertEntity.pinnedAtAlert] and `channel.ChannelKeyAlerts.keyToVerify`.
+     */
+    val pinnedAtAlert: ByteArray?,
 
     /** Whether the user was told of it in a notification, see `group.KeyChangeAnnouncements`. */
     val isAnnounced: Boolean = false,

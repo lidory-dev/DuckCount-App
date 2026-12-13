@@ -10,6 +10,10 @@ public enum KeyCheck: Hashable, Sendable {
     /// them, and whether the user had verified the one under the key they trust.
     case found(safetyNumber: String, wasVerified: Bool)
 
+    /// The key is one the user verified already: there are no digits left to compare, and finishing
+    /// settles the alert.
+    case trusted
+
     /// Another phone was asked for what the key is read from, and has yet to answer.
     case waiting
 

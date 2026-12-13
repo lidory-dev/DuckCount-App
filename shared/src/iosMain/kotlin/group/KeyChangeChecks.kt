@@ -13,6 +13,9 @@ sealed interface KeyCheck {
     /** The safety number to compare, and whether the user had verified the one under the key they trust. */
     data class Found(val safetyNumber: String, val wasVerified: Boolean) : KeyCheck
 
+    /** The key is one the user verified already, see [KeyToVerify.Trusted]: finishing settles the alert. */
+    data object Trusted : KeyCheck
+
     /** Another member's phone was asked for what the key is read from, and has yet to answer. */
     data object Waiting : KeyCheck
 
@@ -40,6 +43,7 @@ enum class KeyChangeFailure {
 internal fun Result<KeyToVerify, KeyAlertError>.toKeyCheck(isOnline: Boolean): KeyCheck = when (this) {
     is Result.Success -> when (val read = data) {
         is KeyToVerify.Found -> KeyCheck.Found(safetyNumber = read.safetyNumber, wasVerified = read.wasVerified)
+        is KeyToVerify.Trusted -> KeyCheck.Trusted
         KeyToVerify.Waiting -> KeyCheck.Waiting
         KeyToVerify.NothingToVerify -> KeyCheck.NothingToVerify
     }

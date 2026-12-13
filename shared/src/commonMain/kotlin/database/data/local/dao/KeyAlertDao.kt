@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.GroupKeyAlertEntity
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +56,32 @@ interface KeyAlertDao {
 
     @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
     suspend fun deleteChannelAlert(peerUuid: String)
+
+    /**
+     * Deletes every alert naming [memberUuid], of a group other than [groupUuid], or of the channel
+     * to them, in one transaction: the user pinned their key settling the alert of the group
+     * [groupUuid], see `group.GroupKeyAlerts.confirm`, and every Commit or update those alerts held
+     * is read again under that pin, taken, or raising an alert anew.
+     */
+    @Transaction
+    suspend fun deleteOtherAlertsNaming(memberUuid: String, groupUuid: String) {
+        deleteGroupAlertsNaming(memberUuid = memberUuid, exceptGroupUuid = groupUuid)
+        deleteChannelAlert(peerUuid = memberUuid)
+    }
+
+    /**
+     * Deletes the alert of the channel to [peerUuid] and every group alert naming them, in one
+     * transaction: the user pinned their key settling the channel's, see
+     * `channel.ChannelKeyAlerts.confirm`, and what each held is read again under that pin.
+     */
+    @Transaction
+    suspend fun deleteAlertsNaming(peerUuid: String) {
+        deleteChannelAlert(peerUuid = peerUuid)
+        deleteGroupAlertsNaming(memberUuid = peerUuid, exceptGroupUuid = null)
+    }
+
+    @Query("DELETE FROM GroupKeyAlertEntity WHERE memberUuid = :memberUuid AND (:exceptGroupUuid IS NULL OR groupUuid != :exceptGroupUuid)")
+    suspend fun deleteGroupAlertsNaming(memberUuid: String, exceptGroupUuid: String?)
 
     @Query("SELECT * FROM GroupKeyAlertEntity WHERE isAnnounced = false")
     suspend fun getUnannouncedGroupAlerts(): List<GroupKeyAlertEntity>

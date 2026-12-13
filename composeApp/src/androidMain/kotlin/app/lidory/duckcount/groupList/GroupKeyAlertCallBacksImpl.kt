@@ -34,6 +34,9 @@ class GroupKeyAlertCallBacksImpl(
     override suspend fun confirmKey(groupUuid: String, safetyNumber: String): KeyChangeOutcome =
         settled(groupKeyAlerts.confirm(groupUuid = groupUuid, safetyNumber = safetyNumber).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
 
+    override suspend fun finishKey(groupUuid: String): KeyChangeOutcome =
+        settled(groupKeyAlerts.finish(groupUuid = groupUuid).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
+
     override suspend fun rejectKey(groupUuid: String): KeyChangeOutcome =
         settled(groupKeyAlerts.reject(groupUuid = groupUuid).toKeyChangeOutcome(isOnline = networkConnectivity.isOnline()))
 

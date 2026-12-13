@@ -84,6 +84,10 @@ public protocol ContactCallBacks: AnyObject {
     /// from then on, and what they sent in the conversation since is read. Returns nil once settled.
     func confirmKey(contactId: String, safetyNumber: String) async -> KeyChangeFailure?
 
+    /// Settles the alert whose key the user verified already, as `confirmKey` does. Returns nil once
+    /// settled.
+    func finishKey(contactId: String) async -> KeyChangeFailure?
+
     /// Settles the alert as the user found the key not theirs: the conversation goes, and they are
     /// blocked. Returns nil once settled.
     func rejectKey(contactId: String) async -> KeyChangeFailure?
@@ -103,6 +107,10 @@ public extension ContactCallBacks {
     }
 
     func confirmKey(contactId: String, safetyNumber: String) async -> KeyChangeFailure? {
+        .unknown
+    }
+
+    func finishKey(contactId: String) async -> KeyChangeFailure? {
         .unknown
     }
 

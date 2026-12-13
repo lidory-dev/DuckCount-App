@@ -208,6 +208,15 @@ class GroupManagement(
         }.also { if (it == null) foregroundSync.sync() }
 
     /**
+     * Settles the alert of the group [groupUuid] whose key the user verified already, see
+     * [GroupKeyAlerts.finish], then syncs, which rejoins the group: null once settled.
+     */
+    suspend fun finishKey(groupUuid: String): KeyChangeFailure? =
+        guarded("finishKey", KeyChangeFailure.UNKNOWN) {
+            groupKeyAlerts.finish(groupUuid = groupUuid).toKeyChangeFailure(isOnline = networkConnectivity.isOnline())
+        }.also { if (it == null) foregroundSync.sync() }
+
+    /**
      * Settles the alert of the group [groupUuid] as the user found the key not genuine, see
      * [GroupKeyAlerts.reject]: they leave the group, or, its creator, remove the member. Null once settled.
      */

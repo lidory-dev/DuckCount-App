@@ -52,6 +52,11 @@ final class ContactKeyVerificationViewModel: ObservableObject {
         await settle { [callBacks, contactId] in await callBacks.confirmKey(contactId: contactId, safetyNumber: safetyNumber) }
     }
 
+    /// The key is one the user verified already, and the alert is settled as they did.
+    func finish() async {
+        await settle { [callBacks, contactId] in await callBacks.finishKey(contactId: contactId) }
+    }
+
     /// The digits do not match, or there were none to compare.
     func reject() async {
         await settle { [callBacks, contactId] in await callBacks.rejectKey(contactId: contactId) }

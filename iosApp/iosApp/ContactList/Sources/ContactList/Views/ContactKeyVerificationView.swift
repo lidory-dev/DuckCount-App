@@ -116,6 +116,13 @@ struct ContactKeyVerificationView: View {
                 Task { await viewModel.confirm(safetyNumber: safetyNumber) }
             }
 
+        case .trusted:
+            Text("Your phone already trusts this key for \(name): you verified it before. There’s nothing more to compare.", bundle: .module)
+
+            ConfirmButton(Text("Finish", bundle: .module), isLoading: viewModel.isWorking) {
+                Task { await viewModel.finish() }
+            }
+
         case .waiting:
             Button {
                 Task { await viewModel.checkAgain() }
