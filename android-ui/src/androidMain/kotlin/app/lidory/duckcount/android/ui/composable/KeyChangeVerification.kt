@@ -55,8 +55,8 @@ sealed interface KeyChangeCheck {
     data class Found(val safetyNumber: String, val wasVerified: Boolean) : KeyChangeCheck
 
     /**
-     * The key is one this phone trusts already, the user having verified it since the alert was
-     * raised: there are no digits left to compare, and finishing settles the alert.
+     * The user verified a new key for the member since the alert was raised, which this phone
+     * trusts: there are no digits left to compare, and finishing settles the alert.
      */
     data object Trusted : KeyChangeCheck
 
@@ -85,10 +85,10 @@ sealed interface KeyChangeOutcome {
  * holds for them that is not the one this phone trusts, which [explanation] puts in context: they
  * compare the safety number of that key with the one the member's phone shows, in person or on a
  * call they trust, then say whether the digits match, [onConfirm], or not, [onReject], which
- * [rejectLabel] names and [rejectConfirmation] asks once more about. A key they verified already is
- * settled with [onFinish], no digits left to compare. [onCheckAgain] reads the key again, while
- * another member's phone has yet to answer, or once reading failed. Nothing can be pressed while
- * [isWorking].
+ * [rejectLabel] names and [rejectConfirmation] asks once more about. An alert about a member they
+ * verified a new key for since is settled with [onFinish], no digits left to compare.
+ * [onCheckAgain] reads the key again, while another member's phone has yet to answer, or once
+ * reading failed. Nothing can be pressed while [isWorking].
  */
 @Composable
 fun KeyChangeVerification(

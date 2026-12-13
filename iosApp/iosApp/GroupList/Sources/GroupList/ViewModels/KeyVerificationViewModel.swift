@@ -46,7 +46,7 @@ final class KeyVerificationViewModel: ObservableObject {
         await settle { [callBacks, groupId] in await callBacks.confirmKey(groupId: groupId, safetyNumber: safetyNumber) }
     }
 
-    /// The key is one the user verified already, and the alert is settled as they did.
+    /// The user verified a new key for the member since the alert, which is settled as they did.
     func finish() async {
         await settle { [callBacks, groupId] in await callBacks.finishKey(groupId: groupId) }
     }

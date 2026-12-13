@@ -45,7 +45,7 @@
     <string name="key_change_digits_differ">Les chiffres ne correspondent pas</string>
     <string name="key_change_waiting">Votre téléphone a demandé les informations du groupe au téléphone d’un autre membre. Revérifiez dans un instant.</string>
     <string name="key_change_check_again">Revérifier</string>
-    <string name="key_change_trusted">Votre téléphone fait déjà confiance à cette clé pour %1$s\u00A0: vous l’avez déjà vérifiée. Il n’y a plus rien à comparer.</string>
+    <string name="key_change_trusted">Depuis cette alerte, vous avez vérifié une nouvelle clé pour %1$s, à laquelle votre téléphone fait désormais confiance. Il n’y a plus rien à comparer.</string>
     <string name="key_change_finish">Terminer</string>
     <string name="key_change_nothing_to_verify">Cette clé ne peut plus être rattachée au changement qui a déclenché l’alerte\u00A0: il n’y a rien à comparer. Votre téléphone garde la clé qu’il connaissait pour %1$s.</string>
     <string name="key_change_safety_number_description">Numéro de sécurité\u00A0: %1$s</string>

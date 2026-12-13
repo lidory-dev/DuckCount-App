@@ -123,7 +123,7 @@ struct KeyVerificationView: View {
             }
 
         case .trusted:
-            Text("Your phone already trusts this key for \(name): you verified it before. There’s nothing more to compare.", bundle: .module)
+            Text("Since this alert, you verified a new key for \(name), which your phone now trusts. There’s nothing more to compare.", bundle: .module)
 
             ConfirmButton(Text("Finish", bundle: .module), isLoading: viewModel.isWorking) {
                 Task { await viewModel.finish() }

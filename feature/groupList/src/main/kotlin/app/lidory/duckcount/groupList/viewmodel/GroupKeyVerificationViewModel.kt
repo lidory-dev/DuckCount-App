@@ -46,7 +46,7 @@ class GroupKeyVerificationViewModel(
     /** The user compared [safetyNumber] with the member, and the digits match. */
     fun confirm(safetyNumber: String) = settle { groupKeyAlertCallBacks.confirmKey(groupUuid = groupUuid, safetyNumber = safetyNumber) }
 
-    /** The key is one the user verified already, and the alert is settled as they did. */
+    /** The user verified a new key for the member since the alert, which is settled as they did. */
     fun finish() = settle { groupKeyAlertCallBacks.finishKey(groupUuid = groupUuid) }
 
     /** The digits do not match, or there were none to compare. */

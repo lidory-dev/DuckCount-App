@@ -13,7 +13,7 @@ sealed interface KeyCheck {
     /** The safety number to compare, and whether the user had verified the one under the key they trust. */
     data class Found(val safetyNumber: String, val wasVerified: Boolean) : KeyCheck
 
-    /** The key is one the user verified already, see [KeyToVerify.Trusted]: finishing settles the alert. */
+    /** The user verified a new key for the member since the alert, see [KeyToVerify.Trusted]: finishing settles it. */
     data object Trusted : KeyCheck
 
     /** Another member's phone was asked for what the key is read from, and has yet to answer. */

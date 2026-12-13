@@ -24,8 +24,8 @@ public enum KeyCheck: Hashable, Sendable {
     /// whether the user had verified the one under the key they trust.
     case found(safetyNumber: String, wasVerified: Bool)
 
-    /// The key is one the user verified already: there are no digits left to compare, and finishing
-    /// settles the alert.
+    /// The user verified a new key for the member since the alert was raised: there are no digits
+    /// left to compare, and finishing settles the alert.
     case trusted
 
     /// Another member's phone was asked for the group's details, and has yet to answer.

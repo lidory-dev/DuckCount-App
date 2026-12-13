@@ -1367,6 +1367,16 @@
         }
       }
     },
+    "Since this alert, you verified a new key for %@, which your phone now trusts. There’s nothing more to compare." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depuis cette alerte, vous avez vérifié une nouvelle clé pour %@, à laquelle votre téléphone fait désormais confiance. Il n’y a plus rien à comparer."
+          }
+        }
+      }
+    },
     "Someone else" : {
       "localizations" : {
         "fr" : {
@@ -1773,16 +1783,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre sauvegarde n’a pas pu être mise à jour, donc rien n’a changé. Réessayez"
-          }
-        }
-      }
-    },
-    "Your phone already trusts this key for %@: you verified it before. There’s nothing more to compare." : {
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre téléphone fait déjà confiance à cette clé pour %@ : vous l’avez déjà vérifiée. Il n’y a plus rien à comparer."
           }
         }
       }

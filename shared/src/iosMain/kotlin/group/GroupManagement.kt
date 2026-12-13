@@ -208,8 +208,8 @@ class GroupManagement(
         }.also { if (it == null) foregroundSync.sync() }
 
     /**
-     * Settles the alert of the group [groupUuid] whose key the user verified already, see
-     * [GroupKeyAlerts.finish], then syncs, which rejoins the group: null once settled.
+     * Settles the alert of the group [groupUuid] whose member the user verified a new key for since,
+     * see [GroupKeyAlerts.finish], then syncs, which rejoins the group: null once settled.
      */
     suspend fun finishKey(groupUuid: String): KeyChangeFailure? =
         guarded("finishKey", KeyChangeFailure.UNKNOWN) {
