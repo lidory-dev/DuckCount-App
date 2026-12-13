@@ -380,6 +380,28 @@ class GroupDaoTest {
         }
     }
 
+    /** When an update was last sent is that of the one waiting on the server, never one to make again. */
+    @Test
+    fun `the time an update was sent is recorded on the change waiting on the server`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP, groupKey = OLD_KEY))
+            database.groupDao.upsertMembershipChange(changeOf(MembershipChangeKind.REMOVAL, commitEpoch = 1))
+            database.groupDao.markMembershipChangeOutdated(groupUuid = GROUP)
+            database.groupDao.upsertMembershipChange(changeOf(MembershipChangeKind.SELF_UPDATE, commitEpoch = 1))
+
+            database.groupDao.setMembershipChangeSentAt(groupUuid = GROUP, sentAt = 7)
+
+            val changes = database.groupDao.getMembershipChanges().associateBy { it.isOutdated }
+
+            assertEquals(7L, changes.getValue(false).sentAt)
+            assertNull(changes.getValue(true).sentAt)
+
+            database.groupDao.setMembershipChangeSentAt(groupUuid = GROUP, sentAt = null)
+
+            assertNull(database.groupDao.getMembershipChanges().single { !it.isOutdated }.sentAt)
+        }
+    }
+
     /**
      * A change to be made again, see [PendingMembershipChangeEntity.isOutdated], waits beside the
      * creator's replacement made ahead of it, and stays once the server took that one.

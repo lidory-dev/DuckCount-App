@@ -252,7 +252,7 @@ class GroupApi(
      * changing nothing else, see [SelfUpdateBody], which any current member may do, see
      * [GroupMembershipAnswer]: answered as every other route storing a Commit is, its nonce first,
      * then its epoch, and only then the server's limit on updates, per group and per caller, so that
-     * a `429` is an update no send of which was stored, for an epoch the group is still in. It wakes
+     * a `429` is an update this request did not store, for an epoch the group is still in. It wakes
      * nobody, the members reading it at their next sync. Given as long as a removal, the Commit
      * carrying a path to every member.
      *
@@ -660,7 +660,9 @@ internal fun postAnswerOf(error: NetworkError): GroupPostAnswer =
  * /groups/{group_uuid}/commits/update`: every route that stores a Commit.
  *
  * The server writes nothing unless it takes the whole change, so every refusal is final for that
- * request, and only [Failed] leaves open whether the change was stored.
+ * request, and only [Failed] leaves open whether that request stored it. None tells anything of an
+ * earlier send of the change whose answer was lost, which may still be stored after it, see
+ * [GroupMembershipSender].
  */
 sealed interface GroupMembershipAnswer {
 

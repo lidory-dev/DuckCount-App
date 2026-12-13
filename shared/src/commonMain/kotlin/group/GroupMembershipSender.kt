@@ -27,6 +27,7 @@ import util.NetworkError
 import util.Result
 import util.nowEpochMilliseconds
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -35,6 +36,16 @@ import kotlin.time.Duration.Companion.seconds
  * waiting on it as the invitees of one do.
  */
 private const val UNANSWERED_RESEND_SECONDS = 60L
+
+/**
+ * How long after it went out a request storing a Commit is taken to be over on the server, stored or
+ * not for good: far past what this device waits for its answer, see
+ * [networking.LARGE_BODY_TIMEOUT_MILLIS], and past anything the server, or the proxy in front of
+ * it, keeps one going for once the device gave up on it. Until then, a send whose answer was lost
+ * may still be stored, whatever the server answers a later send of the same change, see
+ * [GroupMembershipSender].
+ */
+internal val COMMIT_REQUEST_LIFETIME: Duration = 10.minutes
 
 /**
  * Sends a Commit of the user's to the members of a group, and acts on what the server answers: the
@@ -75,9 +86,15 @@ private const val UNANSWERED_RESEND_SECONDS = 60L
  * due again: at once when another member's Commit took its epoch, for the sync to make it anew over
  * that Commit; once the server's limit lets one through again for a `429`, which the server answers
  * only once it checked the nonce and the epoch; and a day on for a refusal, or a `404` to its first
- * send, which is a server that takes no update yet, see [LEAF_RENEWAL_BACKOFF]. A `404` to a resend
- * says nothing of an earlier send, so it waits, booking nothing, until the listing shows the group
- * still in the epoch it was built in, see [settleUnreleased].
+ * send, which is a server that takes no update yet, see [LEAF_RENEWAL_BACKOFF].
+ *
+ * A `429` or a `404` to a resend says nothing of an earlier send whose answer was lost, which may
+ * still be under way on the server, and stored after it. So the time of the latest such send is
+ * kept, see [PendingMembershipChangeEntity.sentAt], and until [COMMIT_REQUEST_LIFETIME] has gone by
+ * since, the update stays pending, sent again once it has: its nonce then tells whether that send
+ * was stored. Past it, a `429` drops it as for a first send, and a `404` leaves it waiting, booking
+ * nothing, until the listing shows the group still in the epoch it was built in, see
+ * [settleUnreleased]. The group is held back that long at most, never for a `Retry-After`.
  *
  * Every step can be cut short, the process killed, and taken up again by the next sync from where
  * it stopped: a Commit still pending is sent again, the server answering `409` for one it took; one
@@ -101,9 +118,10 @@ private const val UNANSWERED_RESEND_SECONDS = 60L
  * [addMembers], [removeMembers], [removeDeparted] and [replaceCommit] are those of [GroupApi],
  * [rejoin] and [selfUpdate] are [GroupApi.rejoin] and [GroupApi.selfUpdate], [group] is
  * [GroupDao.get], [listPending] is
- * [GroupDao.getMembershipChanges], [dropPending], [markOutdated], [dropOutdated] and [forgetRejoin]
- * are [GroupDao.deleteMembershipChange], [GroupDao.markMembershipChangeOutdated],
- * [GroupDao.deleteOutdatedMembershipChange] and [GroupDao.forgetRejoin],
+ * [GroupDao.getMembershipChanges], [dropPending], [markOutdated], [dropOutdated], [forgetRejoin]
+ * and [markSent] are [GroupDao.deleteMembershipChange], [GroupDao.markMembershipChangeOutdated],
+ * [GroupDao.deleteOutdatedMembershipChange], [GroupDao.forgetRejoin] and
+ * [GroupDao.setMembershipChangeSentAt],
  * [replaceMembers] is [GroupDao.replaceMembers],
  * [recordSignatureKeys] is [GroupDao.upsertSignatureKeys], [rebuildWakeList] is
  * [WakeList.rebuild], [takeCommittedKey] is [GroupDao.takeCommittedKey], [deferLeafRenewal] is
@@ -126,6 +144,7 @@ class GroupMembershipSender internal constructor(
     private val markOutdated: suspend (groupUuid: String) -> Unit,
     private val dropOutdated: suspend (groupUuid: String) -> Unit,
     private val forgetRejoin: suspend (groupUuid: String) -> Unit,
+    private val markSent: suspend (groupUuid: String, sentAt: Long?) -> Unit = { _, _ -> },
     private val replaceMembers: suspend (groupUuid: String, members: List<GroupMemberEntity>) -> Unit,
     private val recordSignatureKeys: suspend (signatureKeys: List<GroupMemberSignatureKeyEntity>) -> Unit,
     private val rebuildWakeList: suspend () -> Unit,
@@ -156,6 +175,7 @@ class GroupMembershipSender internal constructor(
         markOutdated = groupDao::markMembershipChangeOutdated,
         dropOutdated = groupDao::deleteOutdatedMembershipChange,
         forgetRejoin = groupDao::forgetRejoin,
+        markSent = groupDao::setMembershipChangeSentAt,
         replaceMembers = groupDao::replaceMembers,
         recordSignatureKeys = groupDao::upsertSignatureKeys,
         rebuildWakeList = wakeList::rebuild,
@@ -170,8 +190,8 @@ class GroupMembershipSender internal constructor(
 
     /**
      * The groups whose update of the user's leaf the server last answered with a `404` as it was
-     * sent again, see [settleUnreleased]: in this process alone, every sync sending it again first,
-     * see [resendPending], which tells it anew.
+     * sent again, no earlier send of it being under way any more, see [settleUnreleased]: in this
+     * process alone, every sync sending it again first, see [resendPending], which tells it anew.
      */
     private val unreleased = mutableSetOf<String>()
 
@@ -186,6 +206,8 @@ class GroupMembershipSender internal constructor(
         group: GroupEntity,
         client: MlsClient,
     ): GroupMembershipAnswer {
+        recordSent(change = change, sentAt = now())
+
         val answer = answerTo(change = change).let { heard ->
             if (change.isUpdateNotFound(answer = heard)) {
                 GroupMembershipAnswer.Refused(error = NetworkError.NOT_FOUND)
@@ -194,9 +216,18 @@ class GroupMembershipSender internal constructor(
             }
         }
 
-        actOn(answer = answer, change = change, group = group, client = client)
+        actOn(answer = answer, change = change, group = group, client = client, unsettledSince = null)
 
         return answer
+    }
+
+    /**
+     * Records [sentAt] as when [change] last went out, should it be an update, which a later answer
+     * goes by, see [PendingMembershipChangeEntity.sentAt]. Before it goes out: a process that does
+     * not live to hear the answer leaves a send that may be stored.
+     */
+    private suspend fun recordSent(change: PendingMembershipChange, sentAt: Long) {
+        if (change is PendingMembershipChange.SelfUpdate) markSent(change.groupUuid, sentAt)
     }
 
     /** What the server answers [change], sent to it. */
@@ -212,13 +243,15 @@ class GroupMembershipSender internal constructor(
 
     /**
      * Acts on [answer], the server's to [change], the change pending for [group], see
-     * [GroupMembershipSender].
+     * [GroupMembershipSender]: [unsettledSince] is when an earlier send of it whose answer was lost
+     * went out, should it still be under way on the server, see [COMMIT_REQUEST_LIFETIME].
      */
     private suspend fun actOn(
         answer: GroupMembershipAnswer,
         change: PendingMembershipChange,
         group: GroupEntity,
         client: MlsClient,
+        unsettledSince: Long?,
     ) {
         unreleased -= change.groupUuid
 
@@ -240,27 +273,53 @@ class GroupMembershipSender internal constructor(
             is GroupMembershipAnswer.Refused ->
                 refused(change = change, group = group, client = client, renewalDeferral = LEAF_RENEWAL_BACKOFF)
 
-            is GroupMembershipAnswer.RateLimited -> {
-                if (change is PendingMembershipChange.SelfUpdate) {
+            is GroupMembershipAnswer.RateLimited -> when {
+                change !is PendingMembershipChange.SelfUpdate ->
+                    resendScheduler.resendAfter(seconds = answer.retryAfterSeconds)
+
+                unsettledSince != null -> keepUnsettled(change = change, unsettledSince = unsettledSince)
+
+                else -> {
                     refused(
                         change = change,
                         group = group,
                         client = client,
                         renewalDeferral = answer.retryAfterSeconds.seconds,
                     )
-                }
 
-                resendScheduler.resendAfter(seconds = answer.retryAfterSeconds)
+                    resendScheduler.resendAfter(seconds = answer.retryAfterSeconds)
+                }
             }
 
             is GroupMembershipAnswer.Failed -> when {
                 change.isRejoinNotFound(answer = answer) -> Unit
 
-                change.isUpdateNotFound(answer = answer) -> unreleased += change.groupUuid
+                change is PendingMembershipChange.SelfUpdate && change.isUpdateNotFound(answer = answer) ->
+                    if (unsettledSince != null) {
+                        keepUnsettled(change = change, unsettledSince = unsettledSince)
+                    } else {
+                        markSent(change.groupUuid, null)
+
+                        unreleased += change.groupUuid
+                    }
 
                 else -> resendScheduler.resendAfter(seconds = UNANSWERED_RESEND_SECONDS)
             }
         }
+    }
+
+    /**
+     * Keeps [change], an update a send of which the server just answered without storing it, while
+     * an earlier send, gone out at [unsettledSince], may still be stored, see [GroupMembershipSender]:
+     * that send recorded again as the latest that may be, and the next sync booked for when it no
+     * longer can be, see [COMMIT_REQUEST_LIFETIME].
+     */
+    private suspend fun keepUnsettled(change: PendingMembershipChange.SelfUpdate, unsettledSince: Long) {
+        markSent(change.groupUuid, unsettledSince)
+
+        val left = unsettledSince + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds - now()
+
+        resendScheduler.resendAfter(seconds = ((left + 999) / 1000).coerceAtLeast(1))
     }
 
     /**
@@ -280,8 +339,8 @@ class GroupMembershipSender internal constructor(
      * nothing needs doing but waiting for the resend. Nor is a rejoin or an update answered `404`,
      * see [isRejoinNotFound] and [isUpdateNotFound], which is passed over for the next: it says
      * nothing of the others, which every pass would otherwise leave unsent for as long as the server
-     * keeps those routes shut. An update over its limit goes, see [GroupMembershipSender], and holds
-     * back none of the others either, the limit on updates being one of its own.
+     * keeps those routes shut. Nor does an update over its limit hold back any of the others, the
+     * limit on updates being one of its own, see [GroupMembershipSender].
      */
     suspend fun resendPending(): EmptyResult<GroupSyncError> {
         val pending = listPending()
@@ -297,9 +356,11 @@ class GroupMembershipSender internal constructor(
         var failure: GroupSyncError? = null
 
         // One to be made again holds no Commit to send, see GroupMembershipChanger.
-        for (change in pending.filterNot { it.isOutdated }.map { it.toChange() }) {
+        for (entity in pending.filterNot { it.isOutdated }) {
+            val change = entity.toChange()
+
             val answer = try {
-                resend(change = change, client = client)
+                resend(change = change, sentBefore = entity.sentAt, client = client)
             } catch (_: MlsException) {
                 failure = failure ?: GroupSyncError.Storage
 
@@ -409,9 +470,10 @@ class GroupMembershipSender internal constructor(
      * Discards every update of the user's leaf the server answered with a `404` as it was sent again
      * in this process, see [isUpdateNotFound], whose group the server lists in [keyGenerations], its
      * generation by group UUID, in the epoch the update was built in: no send of it was stored, or
-     * the group would be past that epoch. Each is due again a day on, see [LEAF_RENEWAL_BACKOFF]: a
-     * server that takes no update yet, its minimum build lowered again, or the route released too
-     * soon, answers the next the same. One whose group the server lists past that epoch stays, for a
+     * the group would be past that epoch, no earlier send of it being under way any more, see
+     * [COMMIT_REQUEST_LIFETIME]. Each is due again a day on, see [LEAF_RENEWAL_BACKOFF]: a server
+     * that takes no update yet, its minimum build lowered again, or the route released too soon,
+     * answers the next the same. One whose group the server lists past that epoch stays, for a
      * resend to tell what became of it, as one the server no longer lists does, see
      * [settleUnlisted].
      *
@@ -452,11 +514,17 @@ class GroupMembershipSender internal constructor(
 
     /**
      * Takes up [change] from where it was left, see [GroupMembershipSender], and returns what the
-     * server answered, or null when nothing needed sending.
+     * server answered, or null when nothing needed sending. [sentBefore] is when the latest send of
+     * an update that may still be under way on the server went out, see
+     * [PendingMembershipChangeEntity.sentAt].
      *
      * Throws [MlsException] when the group could not be read.
      */
-    private suspend fun resend(change: PendingMembershipChange, client: MlsClient): GroupMembershipAnswer? {
+    private suspend fun resend(
+        change: PendingMembershipChange,
+        sentBefore: Long?,
+        client: MlsClient,
+    ): GroupMembershipAnswer? {
         val group = heldGroupOf(change = change)
 
         if (change is PendingMembershipChange.Rejoin) {
@@ -471,13 +539,23 @@ class GroupMembershipSender internal constructor(
             return null
         }
 
+        val sentAt = now()
+
+        recordSent(change = change, sentAt = sentAt)
+
         val answer = answerTo(change = change)
 
         // The user's own, refused for its epoch: kept, for the group sync to make it again.
         if (answer is GroupMembershipAnswer.KeyGenerationNotCurrent && change.isTheUsers()) {
             outdate(group = group, client = client)
         } else {
-            actOn(answer = answer, change = change, group = group, client = client)
+            actOn(
+                answer = answer,
+                change = change,
+                group = group,
+                client = client,
+                unsettledSince = sentBefore?.takeIf { sentAt - it < COMMIT_REQUEST_LIFETIME.inWholeMilliseconds },
+            )
         }
 
         return answer
@@ -502,7 +580,7 @@ class GroupMembershipSender internal constructor(
 
         val answer = answerTo(change = change)
 
-        actOn(answer = answer, change = change, group = group, client = client)
+        actOn(answer = answer, change = change, group = group, client = client, unsettledSince = null)
 
         return answer
     }

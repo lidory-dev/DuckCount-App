@@ -313,9 +313,10 @@ class GroupSyncLeafRenewalTest {
     }
 
     /**
-     * Not heard to be taken, then answered `404` as it is sent again: the listing shows the group
-     * still in the epoch it was built in, so no send of it was stored, and it goes, the group read
-     * in the same pass, what Carol posted meanwhile among it, and the update due a day on.
+     * Not heard to be taken, then answered `404` as it is sent again once that send can no longer be
+     * stored: the listing shows the group still in the epoch it was built in, so no send of it was
+     * stored, and it goes, the group read in the same pass, what Carol posted meanwhile among it,
+     * and the update due a day on.
      */
     @Test
     fun `an update answered 404 as it is sent again is discarded once the listing shows it unstored`() =
@@ -327,6 +328,7 @@ class GroupSyncLeafRenewalTest {
             assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
             assertEquals(listOf(60L, 60L), bobDevice.resends.seconds)
 
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
             server.isUpdateReleased = false
             bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
 
@@ -356,6 +358,7 @@ class GroupSyncLeafRenewalTest {
 
             assertEquals(2L, server.generation)
 
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
             server.isUpdateReleased = false
 
             assertNull(bobDevice.sync().failure)
@@ -532,6 +535,99 @@ class GroupSyncLeafRenewalTest {
         assertTrue(dueAt in now..now + LEAF_RENEWAL_PERIOD.inWholeMilliseconds)
     }
 
+    /**
+     * Its first send held up on its way in, Bob's update is sent again and heard `429`, a day's
+     * `Retry-After`: the first send may still be stored, so the update is kept, and sent again once
+     * that send can no longer be, not a day on. Stored meanwhile, the server answers it `409`, and
+     * Bob's device applies it, in step with the members who took it.
+     */
+    @Test
+    fun `an update heard 429 as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            val firstSentAt = now
+
+            server.holdsBackNextUpdate = true
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(firstSentAt, bobDevice.pending[GROUP]?.sentAt)
+
+            now += 60.seconds.inWholeMilliseconds
+            server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 1.days.inWholeSeconds)
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+            assertEquals(firstSentAt, bobDevice.pending[GROUP]?.sentAt)
+            assertTrue(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+            assertEquals(COMMIT_REQUEST_LIFETIME.inWholeSeconds - 60, bobDevice.resends.seconds.last())
+
+            server.storeHeldBack()
+            now = firstSentAt + COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(bobDevice.pending.isEmpty())
+            assertEquals(2L, bobDevice.group().keyGeneration)
+            assertFalse(bobDevice.group().isAwaitingOwner)
+            assertEquals(1, server.updates.map { it.nonce }.toSet().size)
+
+            assertNull(carolDevice.sync().failure)
+
+            assertContentEquals(bobDevice.group().groupKey, carolDevice.group().groupKey)
+        }
+
+    /** As for a `429`: a `404` to a resend says nothing of the send before it, still under way. */
+    @Test
+    fun `an update heard 404 as it is sent again is kept while its lost send may still be stored`() =
+        runBlocking<Unit> {
+            server.holdsBackNextUpdate = true
+
+            assertNull(bobDevice.sync().failure)
+
+            now += 60.seconds.inWholeMilliseconds
+            server.isUpdateReleased = false
+
+            assertNull(bobDevice.sync().failure)
+
+            assertEquals(MembershipChangeKind.SELF_UPDATE, bobDevice.pending[GROUP]?.kind)
+            assertEquals(FIRST_KEY_GENERATION, server.generation)
+
+            server.storeHeldBack()
+            server.isUpdateReleased = true
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(bobDevice.pending.isEmpty())
+            assertEquals(2L, bobDevice.group().keyGeneration)
+            assertFalse(bobDevice.group().isAwaitingOwner)
+        }
+
+    /**
+     * Once the send whose answer was lost can no longer be stored, a `429` to the next drops the
+     * update as for a first send, and the group is read in the same pass, what Carol posted
+     * meanwhile among it, the update due once the limit lifts.
+     */
+    @Test
+    fun `an update heard 429 as it is sent again once its lost send lapsed goes and the group is read`() =
+        runBlocking<Unit> {
+            server.answers += GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+
+            assertNull(bobDevice.sync().failure)
+
+            now += COMMIT_REQUEST_LIFETIME.inWholeMilliseconds
+            server.answers += GroupMembershipAnswer.RateLimited(retryAfterSeconds = 1.days.inWholeSeconds)
+            bobDevice.receive(groupMessageOf(uuid = "post", senderUuid = CAROL, message = carolPost()))
+
+            assertNull(bobDevice.sync().failure)
+
+            assertTrue(bobDevice.pending.isEmpty())
+            assertFalse(bob.rosterOf(mlsGroupId = bobGroupId).hasPendingCommit)
+            assertEquals(listOf("post"), bobDevice.acknowledged)
+            assertEquals(now + 1.days.inWholeMilliseconds, bobDevice.group().leafRenewalDueAt)
+        }
+
     /** That [group]'s next renewal falls a period after [renewedAt], give or take its jitter. */
     private fun assertRenewedAt(group: GroupEntity, renewedAt: Long) {
         val dueAt = assertNotNull(group.leafRenewalDueAt)
@@ -600,6 +696,12 @@ class GroupSyncLeafRenewalTest {
         /** Whether the answer to the next update the server takes is lost on the way back. */
         var losesAnswer = false
 
+        /**
+         * Whether the next update is held up on its way in, answered as lost, and stored only once
+         * a test has it be, see [storeHeldBack], as a request still under way on the server would.
+         */
+        var holdsBackNextUpdate = false
+
         val updates = mutableListOf<SelfUpdateBody>()
         val departedRemovals = mutableListOf<RemoveDepartedMembersBody>()
         val removals = mutableListOf<RemoveGroupMembersBody>()
@@ -607,6 +709,7 @@ class GroupSyncLeafRenewalTest {
 
         private val updaters = mutableMapOf<String, String>()
         private val nonces = mutableSetOf<String>()
+        private var heldBack: SelfUpdateBody? = null
         private val messages = mutableListOf<Pair<String, ByteArray>>()
         private val devices = mutableListOf<Device>()
         private var messageCount = 0
@@ -660,6 +763,13 @@ class GroupSyncLeafRenewalTest {
 
             if (!isUpdateReleased || senderUuid !in members) return GroupMembershipAnswer.Failed(error = NetworkError.NOT_FOUND)
 
+            if (holdsBackNextUpdate) {
+                holdsBackNextUpdate = false
+                heldBack = body
+
+                return GroupMembershipAnswer.Failed(error = NetworkError.REQUEST_TIMEOUT)
+            }
+
             val answer = taken(nonce = body.nonce, commitMessage = body.commitMessage) {
                 stores(commit = Base64.Default.decode(body.commitMessage), senderUuid = senderUuid, departedMemberUuids = emptyList())
 
@@ -673,6 +783,19 @@ class GroupSyncLeafRenewalTest {
             }
 
             return answer
+        }
+
+        /** Stores the update held up on its way in, see [holdsBackNextUpdate], as the request still under way does at last. */
+        fun storeHeldBack() {
+            val body = checkNotNull(heldBack)
+            val commit = Base64.Default.decode(body.commitMessage)
+
+            heldBack = null
+
+            check(commitEpochOf(commit) == generation)
+
+            stores(commit = commit, senderUuid = updaters.getValue(body.nonce), departedMemberUuids = emptyList())
+            nonces += body.nonce
         }
 
         /** A departed removal from [senderUuid], of members the server lists as departed. */
@@ -806,6 +929,7 @@ class GroupSyncLeafRenewalTest {
             },
             dropOutdated = { outdated.remove(it) },
             forgetRejoin = { error("Nobody rejoins anything here.") },
+            markSent = { groupUuid, sentAt -> pending[groupUuid]?.let { pending[groupUuid] = it.copy(sentAt = sentAt) } },
             replaceMembers = { groupUuid, groupMembers -> members[groupUuid] = groupMembers },
             recordSignatureKeys = {},
             rebuildWakeList = {},

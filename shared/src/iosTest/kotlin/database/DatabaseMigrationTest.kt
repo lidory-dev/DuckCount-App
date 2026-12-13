@@ -1,9 +1,12 @@
 package database
 
 import androidx.room.Room
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.NativeSQLiteDriver
 import androidx.sqlite.execSQL
 import database.data.local.entity.GroupEntity
+import database.data.local.entity.MembershipChangeKind
+import database.data.local.entity.PendingMembershipChangeEntity
 import database.domain.CurrencyCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +73,7 @@ class DatabaseMigrationTest {
 
         connection.execSQL("ALTER TABLE ContactEntity DROP COLUMN unreadProfileUpdates")
         connection.execSQL("ALTER TABLE MemberProfileEntity DROP COLUMN profileRevision")
-        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
+        dropVersion4Columns(connection)
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_1_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 1")
         connection.execSQL(
@@ -86,9 +89,17 @@ class DatabaseMigrationTest {
         connection.close()
     }
 
+    /** Takes off what version 4 adds, see [AppDatabase]. */
+    private fun dropVersion4Columns(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
+        connection.execSQL("ALTER TABLE PendingMembershipChangeEntity DROP COLUMN sentAt")
+    }
+
     /**
-     * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt`: so the file is made by this
-     * build, with a group the user is in, the column taken off and the version put back.
+     * Version 3 is version 4 without `GroupEntity.leafRenewalDueAt` and
+     * `PendingMembershipChangeEntity.sentAt`: so the file is made by this build, with a group the
+     * user is in and a change of theirs pending there, the columns taken off and the version put
+     * back.
      */
     private suspend fun writeVersion3WithAGroup() {
         open().apply {
@@ -108,11 +119,19 @@ class DatabaseMigrationTest {
                     handedProfileKeyHash = null,
                 ),
             )
+            groupDao.upsertMembershipChange(
+                PendingMembershipChangeEntity(
+                    groupUuid = GROUP,
+                    kind = MembershipChangeKind.DEPARTED_REMOVAL,
+                    body = "{}",
+                    commitEpoch = 2,
+                ),
+            )
         }.close()
 
         val connection = NativeSQLiteDriver().open(path)
 
-        connection.execSQL("ALTER TABLE GroupEntity DROP COLUMN leafRenewalDueAt")
+        dropVersion4Columns(connection)
         connection.execSQL("UPDATE room_master_table SET identity_hash = '$VERSION_3_IDENTITY_HASH'")
         connection.execSQL("PRAGMA user_version = 3")
         connection.close()
@@ -133,9 +152,16 @@ class DatabaseMigrationTest {
             assertContentEquals(byteArrayOf(3, 3), group.mlsGroupId)
             assertNull(group.leafRenewalDueAt)
 
+            val change = database.groupDao.getMembershipChanges().single()
+
+            assertEquals(MembershipChangeKind.DEPARTED_REMOVAL, change.kind)
+            assertNull(change.sentAt)
+
             database.groupDao.setLeafRenewalDueAt(uuid = GROUP, leafRenewalDueAt = 42)
+            database.groupDao.setMembershipChangeSentAt(groupUuid = GROUP, sentAt = 7)
 
             assertEquals(42L, database.groupDao.get(uuid = GROUP)?.leafRenewalDueAt)
+            assertEquals(7L, database.groupDao.getMembershipChanges().single().sentAt)
         } finally {
             database.close()
         }

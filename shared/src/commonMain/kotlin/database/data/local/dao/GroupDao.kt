@@ -563,6 +563,16 @@ interface GroupDao {
     suspend fun setLeafRenewalDueAt(uuid: String, leafRenewalDueAt: Long?)
 
     /**
+     * Records when the latest send of the update pending for the group [groupUuid] that may still
+     * be under way on the server went out, see [PendingMembershipChangeEntity.sentAt].
+     */
+    @Query(
+        """UPDATE PendingMembershipChangeEntity SET sentAt = :sentAt
+        WHERE groupUuid = :groupUuid AND isOutdated = false""",
+    )
+    suspend fun setMembershipChangeSentAt(groupUuid: String, sentAt: Long?)
+
+    /**
      * Every generation of the keys of the groups the user is still in, whose MLS group this device
      * holds, that owes the server a look at its links, see [GroupKeyEntity.isLinkOwed]. Not those of
      * a group rejoined that no member confirmed yet, see [RejoinConfirmationEntity]: a link from its

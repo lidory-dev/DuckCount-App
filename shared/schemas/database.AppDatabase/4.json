@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "715fd647da33a826400cc842415b8626",
+    "identityHash": "03d69f5ddddfdab23fe98abf9d415890",
     "entities": [
       {
         "tableName": "UserEntity",
@@ -440,7 +440,7 @@
       },
       {
         "tableName": "PendingMembershipChangeEntity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`groupUuid` TEXT NOT NULL, `kind` TEXT NOT NULL, `body` TEXT NOT NULL, `commitEpoch` INTEGER NOT NULL, `isOutdated` INTEGER NOT NULL, PRIMARY KEY(`groupUuid`, `isOutdated`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`groupUuid` TEXT NOT NULL, `kind` TEXT NOT NULL, `body` TEXT NOT NULL, `commitEpoch` INTEGER NOT NULL, `isOutdated` INTEGER NOT NULL, `sentAt` INTEGER, PRIMARY KEY(`groupUuid`, `isOutdated`))",
         "fields": [
           {
             "fieldPath": "groupUuid",
@@ -471,6 +471,11 @@
             "columnName": "isOutdated",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "sentAt",
+            "columnName": "sentAt",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -1280,7 +1285,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '715fd647da33a826400cc842415b8626')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '03d69f5ddddfdab23fe98abf9d415890')"
     ]
   }
 }
