@@ -427,7 +427,6 @@ class GroupMembershipSender internal constructor(
                 keyGenerations[pending.groupUuid] == pending.commitEpoch
         }
 
-        // Most syncs find nothing answered so, and opening the client reads the vault.
         if (unstored.isEmpty()) return Result.Success(Unit)
 
         val client = when (val opened = client()) {

@@ -608,8 +608,6 @@ class GroupSync internal constructor(
         (settleUnlisted(listings.keys, ::firstCommitEpochIn) as? Result.Error)?.error
             ?.let { failure = failure ?: it }
 
-        // Before the drain too, for the same reason: an update the server never stored, which it
-        // answered 404 as it went out again, would hold the group back for as long as that lasts.
         (settleUnreleased(listings.mapValues { it.value.keyGeneration }) as? Result.Error)?.error
             ?.let { failure = failure ?: it }
 
@@ -657,9 +655,6 @@ class GroupSync internal constructor(
         // Once the groups are taken in, so that one declined just now is left by this very pass.
         leaveDeclined(listed = listed)?.let { failure = failure ?: it }
 
-        // Once the groups are taken in and caught up, so that one joined from the user's last-resort
-        // key package is renewed by this very pass, and before the user's key is posted, which a
-        // renewal left pending holds back, see drainAll.
         renewLeaves(listings = listings, selfUuid = selfUuid, removed = removed, behind = behind)
             ?.let { failure = failure ?: it }
 
@@ -2276,7 +2271,8 @@ class GroupSync internal constructor(
      * [GroupMemberSignatureKeyEntity]. A group the catch-up leaves behind the server, see
      * [standing], is kept as waiting for its owner, see [GroupEntity.isAwaitingOwner]. The user's
      * leaf is due to be renewed at once when the Welcome was sealed to their last-resort key
-     * package, which outlives the join, and a period on otherwise, see
+     * package, which outlives the join, as the join or the inspection says, the library having a
+     * host go by the inspection should the join fail after storing; and a period on otherwise, see
      * [GroupEntity.leafRenewalDueAt].
      *
      * The keys to the members' profiles are in the payload of the Welcome, see [welcomeHandoverOf],
@@ -2403,8 +2399,6 @@ class GroupSync internal constructor(
                     // The user never created a group they join: its creator's device replaces it.
                     isAwaitingOwner = !caughtUp.isRemoved && caughtUp.failure == null &&
                         (caughtUp.refused.any { it.epoch == epoch } || group.keyGeneration > epoch),
-                    // Due at once from the last-resort key package, see renewLeaves: the inspection
-                    // says so as well, which the library has a host go by should the join fail.
                     leafRenewalDueAt = if (join.isFromLastResort || inspection.fromLastResort) {
                         now()
                     } else {
@@ -2596,8 +2590,9 @@ class GroupSync internal constructor(
      * [GroupMembershipSender], so an update is due a period after the last, give or take, see
      * [LEAF_RENEWAL_PERIOD], and at once after a join from the user's last-resort key package, which
      * outlives the join, see [enter]: by this very pass, which runs this once the groups are taken
-     * in. A group held before this device kept track is given a moment within a period, see
-     * [firstLeafRenewalAfter], so that no sync renews every group at once.
+     * in and caught up, and before the user's profile key is posted, which an update left pending
+     * holds back, see [drainAll]. A group held before this device kept track is given a moment
+     * within a period, see [firstLeafRenewalAfter], so that no sync renews every group at once.
      *
      * Only in a group in step with the server, see [isRenewable]: elsewhere the server would take
      * no Commit of the epoch this device is at, or would take it over a change of the user's still
@@ -2696,6 +2691,10 @@ class GroupSync internal constructor(
      * it, see [renewLeaves], noting in [removed] and [behind] what reading it came to, see [drain]:
      * unless reading it left the group out of step, see [standing], which a later pass renews once
      * it is in step again.
+     *
+     * Pending, the update is noted in [behind], as any change of the user's waiting on the server
+     * is; but over the server's limit, the sender drops it until the limit lifts, see
+     * [GroupMembershipSender].
      */
     private suspend fun renew(
         group: GroupEntity,
@@ -2735,7 +2734,6 @@ class GroupSync internal constructor(
             is Result.Success -> when (outcome.data) {
                 MembershipChangeOutcome.MADE -> LeafRenewal.Done
 
-                // Pending unless over the limit, which has the sender drop it until it lifts.
                 MembershipChangeOutcome.PENDING -> {
                     if (hasPendingChange(group.uuid)) behind += group.uuid
 
