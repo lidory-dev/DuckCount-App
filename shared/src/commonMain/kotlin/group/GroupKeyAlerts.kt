@@ -64,8 +64,11 @@ sealed interface KeyToVerify {
      * The key the group, or the channel, holds for [memberUuid] is the one this device pins for them
      * now, though not the one it pinned when the alert was raised: the user verified it since,
      * settling this alert, which something kept from finishing, or another one naming them. So is a
-     * group whose MLS state a settling of this alert deleted before it could forget it. There are no
-     * new digits to compare, and the user settles the alert as they did, see [GroupKeyAlerts.finish].
+     * group whose key can no longer be read, see [NothingToVerify], its MLS state deleted by a
+     * settling of this alert cut short, say, once this device pins another key for them than it did
+     * then, see [GroupKeyAlertEntity.pinnedAtAlert]: a key the user verified since, which the rejoin
+     * holds their leaf to. There are no new digits to compare, and the user settles the alert as they
+     * did, see [GroupKeyAlerts.finish].
      */
     data class Trusted(val memberUuid: String) : KeyToVerify
 
@@ -76,11 +79,12 @@ sealed interface KeyToVerify {
     data object Waiting : KeyToVerify
 
     /**
-     * There is no key to verify: no GroupInfo of the epoch the refused Commit makes can be had any
-     * more, the group having moved past it, or the key the group holds is the one this device pinned
-     * when the Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert], which gave its committer
-     * another key, which no member takes. The pin stays: the user leaves the group, or its creator
-     * removes the member, see [GroupKeyAlerts.reject].
+     * There is no key to verify: the key the group holds is the one this device pinned when the
+     * Commit was refused, see [GroupKeyAlertEntity.pinnedAtAlert], which gave its committer another
+     * key, which no member takes; or none can be read, no GroupInfo of the epoch the refused Commit
+     * makes being had any more, the group having moved past it, or the group's MLS state being gone,
+     * while this device pins for the member the key it pinned then, or none, see [Trusted]. The pin
+     * stays: the user leaves the group, or its creator removes the member, see [GroupKeyAlerts.reject].
      */
     data object NothingToVerify : KeyToVerify
 }
@@ -163,7 +167,8 @@ sealed interface KeyAlertError : Error {
  *    [KeyAlertDao.deleteOtherAlertsNaming], for the Commit each held to be read again under the new
  *    pin; and any other group whose tree still holds the key cleared raises the same alert at that
  *    member's next Commit there. A key the device pins already, though it did not as the Commit was
- *    refused, is settled the same way, without digits, see [finish].
+ *    refused, is settled the same way, without digits, see [finish], and so is a group whose key can
+ *    no longer be read once the device pins another key for the member than it did then.
  * 4. They do not, see [reject]: somebody stands between the two users, and the pin stays. The user
  *    leaves the group, see [GroupLeaver]. Its creator, who cannot leave it, removes the member
  *    instead, with a Commit for the epoch their device stayed in, which the server stores in place of
@@ -292,9 +297,11 @@ class GroupKeyAlerts internal constructor(
             when (read) {
                 KeyRead.Waiting -> Result.Success(KeyToVerify.Waiting)
 
-                KeyRead.Nothing -> Result.Success(KeyToVerify.NothingToVerify)
-
-                KeyRead.Deleted -> Result.Success(KeyToVerify.Trusted(memberUuid = held.alert.memberUuid))
+                is KeyRead.Unread -> if (read.isRepinnedSince(held.alert)) {
+                    Result.Success(KeyToVerify.Trusted(memberUuid = held.alert.memberUuid))
+                } else {
+                    Result.Success(KeyToVerify.NothingToVerify)
+                }
 
                 is KeyRead.Found -> if (read.wasPinnedAtAlert(held.alert)) {
                     Result.Success(KeyToVerify.NothingToVerify)
@@ -331,8 +338,9 @@ class GroupKeyAlerts internal constructor(
      * for the user to confirm again, which finishes it, or to finish, see [KeyToVerify.Trusted]: the
      * key the group holds being pinned by then, its safety number is the one the user compared. The
      * next sync rejoins the group, which the caller runs, and so does a request for a GroupInfo that
-     * failed. A group whose MLS state such a confirmation deleted already is rejoined with no
-     * digits to compare, see [KeyToVerify.Trusted].
+     * failed. A group whose key can no longer be read, its MLS state deleted by such a confirmation
+     * already, say, is rejoined with no digits to compare once the pin is no longer the one of the
+     * alert, see [KeyToVerify.Trusted], and refused otherwise.
      */
     suspend fun confirm(groupUuid: String, safetyNumber: String): EmptyResult<KeyAlertError> = unlessLocked {
         withGroupsLock {
@@ -345,7 +353,11 @@ class GroupKeyAlerts internal constructor(
 
             val read = when (val reading = keyOf(held = held, asks = false)) {
                 is Result.Success -> when (val data = reading.data) {
-                    KeyRead.Deleted -> return@withGroupsLock rejoin(held = held)
+                    is KeyRead.Unread -> return@withGroupsLock if (data.isRepinnedSince(held.alert)) {
+                        rejoin(held = held)
+                    } else {
+                        Result.Error(KeyAlertError.NothingToVerify)
+                    }
 
                     else -> (data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
                         ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
@@ -380,10 +392,11 @@ class GroupKeyAlerts internal constructor(
 
     /**
      * Settles the alert of the group [groupUuid] whose key this device pins already, though it did
-     * not as the Commit was refused, or whose MLS state a settling of it deleted already, see
-     * [KeyToVerify.Trusted], as [confirm] does once the key is pinned, without digits. Refused when
-     * the key the group holds is not pinned, see [KeyAlertError.KeyChanged], or was pinned as the
-     * Commit was refused, see [KeyToVerify.NothingToVerify].
+     * not as the Commit was refused, or whose key can no longer be read once this device pins another
+     * key for the member than it did then, see [KeyToVerify.Trusted], as [confirm] does once the key
+     * is pinned, without digits. Refused when the key the group holds is not pinned, see
+     * [KeyAlertError.KeyChanged], or was pinned as the Commit was refused, or none can be read and
+     * the pin is the one of then, see [KeyToVerify.NothingToVerify].
      */
     suspend fun finish(groupUuid: String): EmptyResult<KeyAlertError> = unlessLocked {
         withGroupsLock {
@@ -394,7 +407,11 @@ class GroupKeyAlerts internal constructor(
 
             val read = when (val reading = keyOf(held = held, asks = false)) {
                 is Result.Success -> when (val data = reading.data) {
-                    KeyRead.Deleted -> return@withGroupsLock rejoin(held = held)
+                    is KeyRead.Unread -> return@withGroupsLock if (data.isRepinnedSince(held.alert)) {
+                        rejoin(held = held)
+                    } else {
+                        Result.Error(KeyAlertError.NothingToVerify)
+                    }
 
                     else -> (data as? KeyRead.Found)?.takeUnless { it.wasPinnedAtAlert(held.alert) }
                         ?: return@withGroupsLock Result.Error(KeyAlertError.NothingToVerify)
@@ -489,16 +506,23 @@ class GroupKeyAlerts internal constructor(
      * The key the group of [held] holds for the member its alert names, see [GroupKeyAlerts]: from
      * this device's tree, or else from a GroupInfo of the epoch the refused Commit makes that a
      * member of that tree other than them signed, the members' devices asked for one when [asks]
-     * and none was published yet. None when the group's MLS state is gone, see [KeyRead.Deleted].
+     * and none was published yet. None when the group's MLS state is gone, or no GroupInfo of that
+     * epoch can be had any more, see [KeyRead.Unread].
      */
     private suspend fun keyOf(held: HeldAlert, asks: Boolean): Result<KeyRead, KeyAlertError> {
         val memberUuid = held.alert.memberUuid
         val epoch = held.alert.epoch + 1
 
-        val (members, pinned) = try {
-            held.client.rosterOf(mlsGroupId = held.mlsGroupId).members to held.client.pinnedSignatureKeyFor(peerUuid = memberUuid)
+        val pinned = try {
+            held.client.pinnedSignatureKeyFor(peerUuid = memberUuid)
+        } catch (_: MlsException) {
+            return Result.Error(KeyAlertError.Storage)
+        }
+
+        val members = try {
+            held.client.rosterOf(mlsGroupId = held.mlsGroupId).members
         } catch (_: MlsException.GroupNotFound) {
-            return Result.Success(KeyRead.Deleted)
+            return Result.Success(KeyRead.Unread(pinned = pinned))
         } catch (_: MlsException) {
             return Result.Error(KeyAlertError.Storage)
         }
@@ -543,7 +567,7 @@ class GroupKeyAlerts internal constructor(
         }
 
         // The server serves GroupInfos of the epoch the group is in alone.
-        if (serverEpoch == null || serverEpoch != epoch) return Result.Success(KeyRead.Nothing)
+        if (serverEpoch == null || serverEpoch != epoch) return Result.Success(KeyRead.Unread(pinned = pinned))
 
         if (asks) {
             requestRejoin(held.group.uuid).let { if (it is Result.Error) return Result.Error(KeyAlertError.Network(it.error)) }
@@ -592,11 +616,19 @@ private sealed interface KeyRead {
 
     data object Waiting : KeyRead
 
-    data object Nothing : KeyRead
-
     /**
-     * The group's MLS state is gone, though the database names it still: a settling of the alert
-     * deleted it, the key pinned by then, and stopped before it forgot it, see [GroupKeyAlerts.rejoin].
+     * No key can be read: no GroupInfo of the epoch the refused Commit makes can be had any more, or
+     * the group's MLS state is gone, though the database names it still, a settling of the alert
+     * having deleted it and stopped before it forgot it, see [GroupKeyAlerts.rejoin]. This device
+     * pins [pinned] for the member.
      */
-    data object Deleted : KeyRead
+    class Unread(val pinned: ByteArray?) : KeyRead {
+
+        /**
+         * Whether [pinned] is a key, other than the one this device pinned as [alert]'s Commit was
+         * refused, see [GroupKeyAlertEntity.pinnedAtAlert]: one the user verified since.
+         */
+        fun isRepinnedSince(alert: GroupKeyAlertEntity): Boolean =
+            pinned != null && alert.pinnedAtAlert?.contentEquals(pinned) != true
+    }
 }

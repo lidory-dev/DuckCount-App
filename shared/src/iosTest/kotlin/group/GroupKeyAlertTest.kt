@@ -18,6 +18,7 @@ import mls.InMemoryMlsStore
 import mls.addMembersTo
 import mls.applyPendingCommitIn
 import mls.commitEpochOf
+import mls.deleteGroupOf
 import mls.encryptApplicationMessage
 import mls.holdsGroup
 import mls.inviteeKeyPackage
@@ -363,6 +364,45 @@ class GroupKeyAlertTest {
 
         assertEquals(KeyToVerify.NothingToVerify, carolDevice.keyToVerify())
     }
+
+    /**
+     * Carol pinned Mallory's key for Dave, whom Alice seats, and the group moved past the epoch that
+     * makes: no key can be read. She pins Dave's own key since, through another alert naming him, say,
+     * cut short before it dropped this one: finishing this one, with no digits to compare, rejoins the
+     * group, Dave in it under the key pinned, rather than send her away.
+     */
+    @Test
+    fun `a group moved past a seating Commit is rejoined once the member's key was pinned anew since`() =
+        runBlocking<Unit> {
+            carol.pinInstead(userUuid = DAVE, signatureKey = mallory.signaturePublicKey())
+            carol.pinIdentity(userUuid = BOB, signatureKey = bob.signaturePublicKey())
+
+            aliceSeatsDave()
+            carolDevice.sync()
+            bobDevice.sync()
+            bobDevice.renew()
+
+            assertEquals(KeyToVerify.NothingToVerify, carolDevice.keyToVerify())
+
+            carol.pinInstead(userUuid = DAVE, signatureKey = dave.signaturePublicKey())
+
+            assertEquals(KeyToVerify.Trusted(memberUuid = DAVE), carolDevice.keyToVerify())
+            assertEquals(Result.Success(Unit), carolDevice.finish())
+
+            assertTrue(carolDevice.alerts.isEmpty())
+            assertNull(carolDevice.group().mlsGroupId)
+            assertEquals(listOf(GROUP to DAVE), carolDevice.readmitted)
+            assertTrue(CAROL in server.requests)
+
+            // Bob publishes the GroupInfo asked for, and Carol rejoins from it.
+            assertNull(bobDevice.sync().failure)
+            assertNull(carolDevice.sync().failure)
+
+            val rejoined = assertNotNull(carolDevice.group().mlsGroupId)
+
+            assertEquals(4L, carol.rosterOf(mlsGroupId = rejoined).epoch)
+            assertTrue(DAVE in carol.rosterOf(mlsGroupId = rejoined).memberUuids)
+        }
 
     /** Carol found Bob's key not genuine: the pin stays, and she leaves the group. */
     @Test
@@ -776,6 +816,33 @@ class GroupKeyAlertTest {
         assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.finish())
         assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
         assertNotNull(aliceDevice.group().mlsGroupId)
+    }
+
+    /**
+     * Alice's MLS store lost the group her database still names, while she pins for Bob the key she
+     * did as his update was refused: no key can be read, and she verified none since. There is
+     * nothing to verify, confirm or finish, and Bob is not readmitted, nor the group rejoined.
+     */
+    @Test
+    fun `a group whose state is gone under the pin of the alert is nothing to verify`() = runBlocking<Unit> {
+        alice.pinInstead(userUuid = BOB, signatureKey = mallory.signaturePublicKey())
+
+        bobDevice.renew()
+        aliceDevice.sync()
+
+        val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        alice.deleteGroupOf(mlsGroupId = creation.mlsGroupId)
+
+        assertEquals(KeyToVerify.NothingToVerify, aliceDevice.keyToVerify())
+        assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.confirm(safetyNumber = found.safetyNumber))
+        assertEquals(Result.Error(KeyAlertError.NothingToVerify), aliceDevice.finish())
+
+        assertContentEquals(mallory.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNotNull(aliceDevice.alerts[GROUP])
+        assertTrue(aliceDevice.readmitted.isEmpty())
+        assertNotNull(aliceDevice.group().mlsGroupId)
+        assertTrue(ALICE !in server.requests)
     }
 
     /**
