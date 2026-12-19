@@ -3,6 +3,7 @@ package group
 import database.data.local.dao.GroupDao
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
+import database.data.local.entity.LockedOutGroupEntity
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.data.local.entity.RejoinConfirmationEntity
 import kotlinx.coroutines.NonCancellable
@@ -14,6 +15,7 @@ import mls.MlsIdentityRepository
 import mls.deleteGroupOf
 import mls.epochKeyIn
 import mls.groupInfoSignerOf
+import mls.inspectGroupInfoOf
 import mls.isRetryable
 import mls.pinnedSignatureKeyFor
 import mls.rejoinGroupInfoIn
@@ -90,6 +92,11 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  * public keys, and nothing it could read the group with. Its word for who signed it is never taken,
  * and a GroupInfo signed by anybody this device does not trust is passed over for the next.
  *
+ * Nor a group whose tree holds the user under another signature key than this device's, their key
+ * having changed since a device of theirs was last in it, which the library takes no rejoin under:
+ * it is recorded as one the user is locked out of, see [LockedOutGroupEntity], and nothing more is
+ * asked for it, until its creator lets the user in again.
+ *
  * Not a group brought back with nobody else in it, whom nobody can publish a GroupInfo for, see
  * [hasOtherMemberThan], nor one the sync never brought back, whose information did not open, see
  * [GroupSync], nor one any change is pending in. Nothing is asked for such a group either: it would
@@ -109,8 +116,9 @@ internal class GroupRejoinPass(val pending: Set<String>, val unanswered: Set<Str
  * [isAwaitingConfirmation] and [saveRejoin] are [GroupDao.getAll], [GroupDao.get],
  * [GroupDao.hasPendingChange], [GroupDao.isAwaitingConfirmation] and [GroupDao.saveRejoin],
  * [listGroupInfos], [groupInfoOf] and [publishGroupInfo] are those of [GroupApi], [bookResend] and
- * [send] are [GroupMembershipSender.bookResend] and [GroupMembershipSender.send], or what a test
- * stands in for any of them.
+ * [send] are [GroupMembershipSender.bookResend] and [GroupMembershipSender.send], [isLockedOut] and
+ * [recordLockOut] are [GroupDao.isLockedOut] and [GroupDao.insertLockOut], or what a test stands in
+ * for any of them.
  */
 class GroupRejoiner internal constructor(
     private val client: suspend () -> Result<MlsClient, MlsIdentityError>,
@@ -137,6 +145,8 @@ class GroupRejoiner internal constructor(
         group: GroupEntity,
         client: MlsClient,
     ) -> GroupMembershipAnswer,
+    private val isLockedOut: suspend (groupUuid: String) -> Boolean = { false },
+    private val recordLockOut: suspend (groupUuid: String) -> Unit = {},
 ) {
     constructor(
         groupApi: GroupApi,
@@ -163,6 +173,8 @@ class GroupRejoiner internal constructor(
         saveRejoin = groupDao::saveRejoin,
         bookResend = groupMembershipSender::bookResend,
         send = groupMembershipSender::send,
+        isLockedOut = groupDao::isLockedOut,
+        recordLockOut = { groupDao.insertLockOut(LockedOutGroupEntity(groupUuid = it)) },
     )
 
     /**
@@ -210,7 +222,8 @@ class GroupRejoiner internal constructor(
                 group.mlsGroupId == null &&
                 listing != null &&
                 listing.hasOtherMemberThan(selfUuid) &&
-                !hasPendingChange(group.uuid)
+                !hasPendingChange(group.uuid) &&
+                !isLockedOut(group.uuid)
         }
 
         // Most syncs find every group held, and opening the client reads the vault.
@@ -279,6 +292,15 @@ class GroupRejoiner internal constructor(
                 }
 
                 is Rejoining.Failed -> failure = failure ?: rejoining.failure
+
+                // Asked for no more, see GroupRejoiner, unless it could not be recorded.
+                Rejoining.LockedOut -> try {
+                    recordLockOut(group.uuid)
+                } catch (_: Exception) {
+                    unanswered += group.uuid
+
+                    failure = failure ?: GroupSyncError.Storage
+                }
 
                 // The key ring failing for one group fails for the next just the same.
                 is Rejoining.Stopped -> {
@@ -432,6 +454,8 @@ class GroupRejoiner internal constructor(
 
                 is Attempt.Failed -> return Rejoining.Failed(failure = attempt.failure)
 
+                Attempt.LockedOut -> return Rejoining.LockedOut
+
                 is Attempt.Sent -> return Rejoining.Sent(failure = attempt.failure)
             }
         }
@@ -477,7 +501,15 @@ class GroupRejoiner internal constructor(
                     vouchedMembers = vouchedMembers,
                 )
             } catch (exception: MlsException) {
-                return@withGroupJoinLock refusalOf(exception = exception)
+                val holdsAnotherKey = exception is MlsException.UnexpectedMembers &&
+                    client.holdsUnderAnotherKey(
+                        groupInfo = groupInfo,
+                        groupUuid = group.uuid,
+                        vouchedMembers = vouchedMembers,
+                        selfUuid = trust.selfUuid,
+                    )
+
+                return@withGroupJoinLock if (holdsAnotherKey) Attempt.LockedOut else refusalOf(exception = exception)
             }
 
             val change = when (val made = rejoinOf(client = client, group = group, rejoin = rejoin, sealer = sealer)) {
@@ -705,6 +737,28 @@ private fun refusalOf(exception: MlsException): Attempt =
     }
 
 /**
+ * Whether [groupInfo], of the group [groupUuid], signed by a member this device trusts as a rejoin
+ * does, holds the user [selfUuid] under another signature key than this device's: their key changed
+ * since a device of theirs was last in the group, see [LockedOutGroupEntity]. False for one this
+ * cannot be told of, one signed by nobody trusted included.
+ */
+private suspend fun MlsClient.holdsUnderAnotherKey(
+    groupInfo: ByteArray,
+    groupUuid: String,
+    vouchedMembers: Map<String, ByteArray>,
+    selfUuid: String,
+): Boolean =
+    try {
+        val ownKey = signaturePublicKey()
+
+        inspectGroupInfoOf(groupInfo = groupInfo, groupUuid = groupUuid, vouchedMembers = vouchedMembers)
+            .members
+            .any { it.userUuid == selfUuid && !it.signatureKey.contentEquals(ownKey) }
+    } catch (_: MlsException) {
+        false
+    }
+
+/**
  * Whether the group as the server lists it holds a current member besides [userUuid], the user:
  * somebody whose device can publish a GroupInfo for them to rejoin it from, see [GroupRejoiner].
  * Those invited who have not joined yet among them, who will once they join.
@@ -743,6 +797,9 @@ private sealed interface Rejoining {
     /** No rejoin taken by the server yet, see [GroupRejoiner.rejoinUnderGroupsLock]: nothing to ask for. */
     data object Waiting : Rejoining
 
+    /** The group holds the user under another key than this device's, see [LockedOutGroupEntity]. */
+    data object LockedOut : Rejoining
+
     /** Kept from being rejoined by [failure]. */
     class Failed(val failure: GroupSyncError) : Rejoining
 
@@ -758,6 +815,9 @@ private sealed interface Attempt {
 
     /** Refused for anything but its signer, [failure] saying more when it is worth telling. */
     class Refused(val failure: GroupSyncError?) : Attempt
+
+    /** Refused for holding the user under another key than this device's, see [LockedOutGroupEntity]: nothing deleted. */
+    data object LockedOut : Attempt
 
     /** Not built, or built and deleted again, for [failure]. */
     class Failed(val failure: GroupSyncError) : Attempt

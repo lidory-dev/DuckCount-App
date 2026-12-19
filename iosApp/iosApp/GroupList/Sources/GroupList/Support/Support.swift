@@ -326,6 +326,78 @@ struct KeyChangeNotice: View {
     }
 }
 
+/// Tells the user their key changed since a phone of theirs was last in the group, so this one
+/// cannot rejoin it, as Android's `LockedOutNotice`: a member leaves it, once they confirmed it, for
+/// its creator to let them in again, and its creator, whom nobody can, is told what is left to them.
+struct LockedOutNotice: View {
+    let lockOut: GroupLockOut
+    let groupTitle: String
+    let isLeaving: Bool
+    let failure: GroupFailure?
+    let onLeave: () -> Void
+
+    @State private var isConfirmingLeave = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            Label {
+                VStack(alignment: .leading, spacing: 8) {
+                    Group {
+                        if lockOut.isCreator {
+                            Text("Your key changed since you were last in this group, so this phone can’t rejoin it. The others can keep using it, but nobody can be added to it any more. You can delete it from its settings.", bundle: .module)
+                        } else if let creatorName = lockOut.creatorName {
+                            Text("Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask \(creatorName) to add you back.", bundle: .module)
+                        } else {
+                            Text("Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask the person who created it to add you back.", bundle: .module)
+                        }
+                    }
+
+                    if let failure {
+                        Text(failure.message)
+                            .foregroundStyle(AppColors.error)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+
+            if !lockOut.isCreator {
+                Button {
+                    isConfirmingLeave = true
+                } label: {
+                    if isLeaving {
+                        ProgressView()
+                    } else {
+                        Text("Leave the group", bundle: .module)
+                            .bold()
+                    }
+                }
+                .disabled(isLeaving)
+                // On the button, for the dialog to point at it where it shows as a popover.
+                .confirmationDialog(
+                    Text("Leave “\(groupTitle)”?", bundle: .module),
+                    isPresented: $isConfirmingLeave,
+                    titleVisibility: .visible
+                ) {
+                    Button(role: .destructive, action: onLeave) {
+                        Text("Leave", bundle: .module)
+                    }
+                } message: {
+                    Text(
+                        "The group stays on this device, read-only. Only the person who created it can add you back.",
+                        bundle: .module
+                    )
+                }
+            }
+        }
+        .font(.app(.subheadline))
+        .foregroundStyle(AppColors.onErrorContainer)
+        .padding(12)
+        .background(AppColors.errorContainer, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 /// Marks the member who created the group, and owns it for as long as it exists, as Android's
 /// `OwnerLabel`.
 struct OwnerLabel: View {

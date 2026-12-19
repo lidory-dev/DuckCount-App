@@ -49,6 +49,14 @@ data class GroupKeyAlert(
     val isCreator: Boolean,
 )
 
+/**
+ * A group the user is locked out of, their key having changed since a device of theirs was last in
+ * it, see [database.data.local.entity.LockedOutGroupEntity], as they are shown it: its creator, by
+ * name, or null while this device has yet to read it, lets them in again, unless the user is its
+ * creator, [isCreator], whom nobody can.
+ */
+data class GroupLockOut(val groupUuid: String, val creatorName: String?, val isCreator: Boolean)
+
 /** What there is to verify of the key a key-change alert is about, see [GroupKeyAlerts.keyToVerify]. */
 sealed interface KeyToVerify {
 
@@ -232,6 +240,7 @@ class GroupKeyAlerts internal constructor(
         userUuids: Set<String>,
     ) -> Result<MembershipChangeOutcome, GroupMembershipError>,
     private val resendScheduler: ResendScheduler,
+    private val isLockedOutAsFlow: (groupUuid: String) -> Flow<Boolean> = { flowOf(false) },
 ) {
     constructor(
         keyAlertDao: KeyAlertDao,
@@ -270,6 +279,7 @@ class GroupKeyAlerts internal constructor(
         leave = groupLeaver::leave,
         removeMember = groupMembershipChanger::replaceUnderGroupsLock,
         resendScheduler = resendScheduler,
+        isLockedOutAsFlow = groupDao::isLockedOutAsFlow,
     )
 
     /** The key-change alert of the group [groupUuid], or null while it has none, again whenever that changes. */
@@ -288,6 +298,20 @@ class GroupKeyAlerts internal constructor(
                     memberName = memberName,
                     isCreator = isCreator,
                 )
+            }
+        }
+
+    /** The lock-out of the user from the group [groupUuid], or null while there is none, again whenever that changes. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLockOut(groupUuid: String): Flow<GroupLockOut?> =
+        isLockedOutAsFlow(groupUuid).flatMapLatest { isLockedOut ->
+            if (!isLockedOut) return@flatMapLatest flowOf(null)
+
+            val creatorUuid = group(groupUuid)?.ownerUuid ?: return@flatMapLatest flowOf(null)
+            val isCreator = creatorUuid == userUuid()
+
+            displayName(creatorUuid).map { creatorName ->
+                GroupLockOut(groupUuid = groupUuid, creatorName = creatorName, isCreator = isCreator)
             }
         }
 

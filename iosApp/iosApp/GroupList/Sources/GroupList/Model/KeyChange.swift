@@ -18,6 +18,22 @@ public struct GroupKeyAlert: Hashable, Sendable {
     }
 }
 
+/// The user's lock-out from a group, as Android's `LockOut`: their key changed since a phone of
+/// theirs was last in it, so this one cannot rejoin it, and nothing is written in it. A member
+/// leaves it for its creator to let them in again; nobody can let its creator in again.
+public struct GroupLockOut: Hashable, Sendable {
+    /// The group's creator, or nil while the device has yet to read their name.
+    public let creatorName: String?
+
+    /// Whether the user created the group.
+    public let isCreator: Bool
+
+    public init(creatorName: String?, isCreator: Bool) {
+        self.creatorName = creatorName
+        self.isCreator = isCreator
+    }
+}
+
 /// What there is to verify of the key a key-change alert is about.
 public enum KeyCheck: Hashable, Sendable {
     /// The safety number of the user and the member under the key the group holds for them, and

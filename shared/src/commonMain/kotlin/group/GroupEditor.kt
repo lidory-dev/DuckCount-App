@@ -68,6 +68,7 @@ class GroupEditor internal constructor(
     private val hasPendingChange: suspend (groupUuid: String) -> Boolean,
     private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean = { false },
     private val hasKeyAlert: suspend (groupUuid: String) -> Boolean = { false },
+    private val isLockedOut: suspend (groupUuid: String) -> Boolean = { false },
     private val client: suspend () -> Result<MlsClient, MlsIdentityError>,
     private val send: suspend (groupUuid: String, body: EditGroupBody) -> GroupEditAnswer,
     private val listGroups: suspend () -> Result<List<GroupDto>, NetworkError>,
@@ -92,6 +93,7 @@ class GroupEditor internal constructor(
         hasPendingChange = groupDao::hasPendingChange,
         isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
         hasKeyAlert = groupDao::hasKeyAlert,
+        isLockedOut = groupDao::isLockedOut,
         client = mlsIdentityRepository::client,
         send = groupApi::edit,
         listGroups = groupApi::getGroups,
@@ -154,6 +156,8 @@ class GroupEditor internal constructor(
         if (isAwaitingConfirmation(groupUuid)) return Result.Error(GroupEditError.AwaitingConfirmation)
 
         if (hasKeyAlert(groupUuid)) return Result.Error(GroupEditError.KeyChanged)
+
+        if (isLockedOut(groupUuid)) return Result.Error(GroupEditError.KeyNotCurrent)
 
         val client = when (val read = unlockedOrError { client() }) {
             is Result.Success -> when (val opened = read.data) {

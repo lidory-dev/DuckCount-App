@@ -3,11 +3,14 @@ package app.lidory.duckcount.groupList.viewmodel
 import app.lidory.duckcount.groupList.callBacks.GroupListCallBacks
 import app.lidory.duckcount.groupList.model.Currency
 import app.lidory.duckcount.groupList.model.Group
+import app.lidory.duckcount.groupList.model.GroupCreationFailure
 import app.lidory.duckcount.groupList.model.GroupCreationResult
 import app.lidory.duckcount.groupList.model.GroupEditError
 import app.lidory.duckcount.groupList.model.GroupHistory
 import app.lidory.duckcount.groupList.model.GroupMember
 import app.lidory.duckcount.groupList.model.GroupWithMembers
+import app.lidory.duckcount.groupList.model.LeaveResult
+import app.lidory.duckcount.groupList.model.LockOut
 import app.lidory.duckcount.groupList.model.User
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +27,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,7 +37,8 @@ private const val GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 /**
  * What opening a group does beyond showing it, see [GroupDetailViewModel]: its expenses are synced,
- * and how many of them this device cannot read yet is shown with it.
+ * and how many of them this device cannot read yet is shown with it, as is the user's lock-out from
+ * it, which they leave the group from.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class GroupDetailViewModelTest {
@@ -124,20 +130,85 @@ class GroupDetailViewModelTest {
         assertEquals(1, unreadable.subscriptionCount.value)
         assertEquals(listOf(GROUP, GROUP, GROUP), callBacks.refreshed)
     }
+
+    /** The user's key changed since they were last in the group: its screen says so, and they leave it once they confirm. */
+    @Test
+    fun `a group the user is locked out of is shown so and left once confirmed`() = runTest(mainDispatcher) {
+        val lockOut = MutableStateFlow<LockOut?>(null)
+        val callBacks = DetailCallBacks(lockOut = lockOut)
+        val viewModel = GroupDetailViewModel(groupUuid = GROUP, groupListCallBacks = callBacks)
+
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        assertNull(viewModel.state.value.lockOut)
+
+        lockOut.value = LockOut(creatorName = "Kai", isCreator = false)
+        runCurrent()
+
+        assertEquals(LockOut(creatorName = "Kai", isCreator = false), viewModel.state.value.lockOut)
+
+        viewModel.askLeave()
+        runCurrent()
+
+        assertTrue(viewModel.state.value.isLeaveAsked)
+        assertTrue(callBacks.left.isEmpty())
+
+        viewModel.leave()
+        runCurrent()
+
+        assertEquals(listOf(GROUP), callBacks.left)
+        assertFalse(viewModel.state.value.isLeaveAsked)
+        assertFalse(viewModel.state.value.isLeaving)
+        assertNull(viewModel.state.value.leaveFailure)
+    }
+
+    /** A leave that did not go through says why, and can be asked for again. */
+    @Test
+    fun `a leave that failed is told and can be made again`() = runTest(mainDispatcher) {
+        val callBacks = DetailCallBacks(leaveResult = LeaveResult.Failed(failure = GroupCreationFailure.UNKNOWN))
+        val viewModel = GroupDetailViewModel(groupUuid = GROUP, groupListCallBacks = callBacks)
+
+        backgroundScope.launch { viewModel.state.collect {} }
+
+        viewModel.askLeave()
+        viewModel.leave()
+        runCurrent()
+
+        assertEquals(GroupCreationFailure.UNKNOWN, viewModel.state.value.leaveFailure)
+
+        viewModel.askLeave()
+        runCurrent()
+
+        assertNull(viewModel.state.value.leaveFailure)
+    }
 }
 
 /**
- * Shows the group [GROUP], with [unreadable] of its expenses this device cannot read yet, and
- * records each sync of its expenses, once [gate], if any, is open, and nothing else the group's
- * screen does not ask.
+ * Shows the group [GROUP], with [unreadable] of its expenses this device cannot read yet and the
+ * user's [lockOut] from it, records each sync of its expenses, once [gate], if any, is open, and each
+ * leave, answering [leaveResult], and nothing else the group's screen does not ask.
  */
 private class DetailCallBacks(
     private val gate: CompletableDeferred<Unit>? = null,
     private val unreadable: Flow<Int> = flowOf(0),
+    private val lockOut: Flow<LockOut?> = flowOf(null),
+    private val leaveResult: LeaveResult = LeaveResult.Left,
 ) : GroupListCallBacks {
 
     /** The groups whose expenses were synced, each time they were. */
     val refreshed = mutableListOf<String>()
+
+    /** The groups the user left. */
+    val left = mutableListOf<String>()
+
+    override fun getLockOut(uuid: String): Flow<LockOut?> = lockOut
+
+    override suspend fun leaveGroup(uuid: String): LeaveResult {
+        left += uuid
+
+        return leaveResult
+    }
 
     override fun getGroupWithMembers(uuid: String): Flow<GroupWithMembers?> = flowOf(
         GroupWithMembers(

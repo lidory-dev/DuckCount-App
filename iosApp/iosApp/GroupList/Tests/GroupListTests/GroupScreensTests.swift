@@ -34,7 +34,8 @@ struct GroupListViewModelTests {
 }
 
 /// What a group's screen shows beyond its tabs, as Android's `GroupDetailViewModelTest` says it:
-/// how many of its expenses this device cannot read yet, and, on iOS, that the group is gone.
+/// how many of its expenses this device cannot read yet, the user's lock-out from it, which they
+/// leave it from, and, on iOS, that the group is gone.
 @MainActor
 struct GroupDetailViewModelTests {
     @Test func refreshingAGroupSyncsIt() async {
@@ -135,6 +136,44 @@ struct GroupDetailViewModelTests {
         #expect(callBacks.shownGroup.followerCount == 1)
         #expect(callBacks.unreadable.followerCount == 1)
         #expect(callBacks.refreshedGroups == [groupId, groupId, groupId])
+    }
+
+    /// The user's key changed since they were last in the group: its screen says so, and they leave
+    /// it from there.
+    @Test func aGroupTheUserIsLockedOutOfIsShownSoAndLeft() async {
+        let callBacks = FakeGroupCallBacks()
+        let viewModel = GroupDetailViewModel(groupId: groupId, callBacks: callBacks)
+
+        await settle { viewModel.group != nil }
+        #expect(viewModel.lockOut == nil)
+
+        callBacks.shownLockOut.send(GroupLockOut(creatorName: "Kai", isCreator: false))
+        await settle { viewModel.lockOut != nil }
+
+        #expect(viewModel.lockOut == GroupLockOut(creatorName: "Kai", isCreator: false))
+
+        await viewModel.leave()
+
+        #expect(callBacks.left == [groupId])
+        #expect(!viewModel.isLeaving)
+        #expect(viewModel.leaveFailure == nil)
+    }
+
+    /// A leave that did not go through says why, and the next one clears it.
+    @Test func aLeaveThatFailedIsToldAndClearedByTheNext() async {
+        let callBacks = FakeGroupCallBacks()
+        callBacks.leaveFailure = .unknown
+        let viewModel = GroupDetailViewModel(groupId: groupId, callBacks: callBacks)
+
+        await viewModel.leave()
+
+        #expect(viewModel.leaveFailure == .unknown)
+
+        callBacks.leaveFailure = nil
+        await viewModel.leave()
+
+        #expect(viewModel.leaveFailure == nil)
+        #expect(callBacks.left == [groupId, groupId])
     }
 }
 

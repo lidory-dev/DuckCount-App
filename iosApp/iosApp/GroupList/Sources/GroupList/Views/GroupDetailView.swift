@@ -141,6 +141,17 @@ struct GroupDetailView: View {
                 }
             }
 
+            if let lockOut = viewModel.lockOut {
+                LockedOutNotice(
+                    lockOut: lockOut,
+                    groupTitle: viewModel.group?.title ?? "",
+                    isLeaving: viewModel.isLeaving,
+                    failure: viewModel.leaveFailure
+                ) {
+                    Task { await viewModel.leave() }
+                }
+            }
+
             if viewModel.unreadableExpenseCount > 0 {
                 NoticeCard(
                     String(
@@ -164,6 +175,7 @@ struct GroupDetailView: View {
         .animation(.default, value: viewModel.group?.isLeft)
         .animation(.default, value: viewModel.unreadableExpenseCount)
         .animation(.default, value: viewModel.keyAlert)
+        .animation(.default, value: viewModel.lockOut)
     }
 
     @ViewBuilder

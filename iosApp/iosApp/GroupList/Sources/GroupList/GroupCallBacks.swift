@@ -105,6 +105,10 @@ public protocol GroupCallBacks: AnyObject {
     /// verified it.
     func keyAlert(groupId: String) -> AsyncStream<GroupKeyAlert?>
 
+    /// The user's lock-out from the group, or nil while there is none: their key changed since a
+    /// phone of theirs was last in it, and they leave it for its creator to let them in again.
+    func lockOut(groupId: String) -> AsyncStream<GroupLockOut?>
+
     /// Reads the key the group's alert is about, and what there is to verify of it, asking another
     /// member's phone for the group's details when the key is read from those.
     func keyCheck(groupId: String) async -> KeyCheck
@@ -127,6 +131,13 @@ public protocol GroupCallBacks: AnyObject {
 /// No key-change alert, for callbacks that know of none, the previews and the tests'.
 public extension GroupCallBacks {
     func keyAlert(groupId: String) -> AsyncStream<GroupKeyAlert?> {
+        AsyncStream { continuation in
+            continuation.yield(nil)
+            continuation.finish()
+        }
+    }
+
+    func lockOut(groupId: String) -> AsyncStream<GroupLockOut?> {
         AsyncStream { continuation in
             continuation.yield(nil)
             continuation.finish()

@@ -49,6 +49,7 @@ import database.data.local.entity.IdentityConflictEntity
 import database.data.local.entity.KeyRequestBudgetEntity
 import database.data.local.entity.ListedGroupExpenseEntity
 import database.data.local.entity.ListedOneTimeExpenseEntity
+import database.data.local.entity.LockedOutGroupEntity
 import database.data.local.entity.MemberProfileEntity
 import database.data.local.entity.MlsRecordEntity
 import database.data.local.entity.OneTimeExpenseKeyEntity
@@ -111,6 +112,7 @@ import org.koin.mp.KoinPlatform.getKoin
         RejoinConfirmationEntity::class,
         GroupKeyAlertEntity::class,
         ChannelKeyAlertEntity::class,
+        LockedOutGroupEntity::class,
     ],
     // What each version adds, the one before it being what a released build may still hold, see
     // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
@@ -118,14 +120,15 @@ import org.koin.mp.KoinPlatform.getKoin
     // and `PendingMembershipChangeEntity.sentAt`; 5, `PendingChannelUpdateEntity`,
     // `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`;
     // 6, `GroupKeyAlertEntity`, `ChannelKeyAlertEntity`, and `GroupKeyEntity.commitMessageUuid` and
-    // `isOwnCommit`.
-    version = 6,
+    // `isOwnCommit`; 7, `LockedOutGroupEntity`.
+    version = 7,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)

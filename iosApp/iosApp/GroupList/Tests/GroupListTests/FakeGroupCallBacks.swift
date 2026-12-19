@@ -97,6 +97,7 @@ final class FakeGroupCallBacks: GroupCallBacks {
     let groupList = Subject<[GroupSummary]>([])
     let shownGroup = Subject<GroupDetails?>(groupDetails())
     let unreadable = Subject(0)
+    let shownLockOut = Subject<GroupLockOut?>(nil)
     let contacts = Subject<[Person]>([Person(id: ada, fullName: "Ada"), Person(id: bob, fullName: "Bob"), Person(id: carol, fullName: "Carol")])
     let names = Subject<[String: String]>([me: "Me", ada: "Ada", bob: "Bob", carol: "Carol"])
     let relationToMember = Subject(MemberRelation.unrelated)
@@ -152,6 +153,10 @@ final class FakeGroupCallBacks: GroupCallBacks {
 
     func unreadableExpenseCount(groupId: String) -> AsyncStream<Int> {
         unreadable.stream()
+    }
+
+    func lockOut(groupId: String) -> AsyncStream<GroupLockOut?> {
+        shownLockOut.stream()
     }
 
     func invitableContacts(matching filter: String) -> AsyncStream<[Person]> {

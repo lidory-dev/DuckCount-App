@@ -12,6 +12,7 @@ import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
 import database.data.local.entity.GroupWithMembersEntity
+import database.data.local.entity.LockedOutGroupEntity
 import database.data.local.entity.PendingGroupCreationEntity
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.data.local.entity.RejoinConfirmationEntity
@@ -187,6 +188,7 @@ interface GroupDao {
         deleteKeysOf(groupUuid = groupUuid)
         deleteSignatureKeysOf(groupUuid = groupUuid)
         deleteRejoinConfirmation(groupUuid = groupUuid)
+        deleteLockOut(groupUuid = groupUuid)
         deleteGroup(uuid = groupUuid)
     }
 
@@ -275,7 +277,8 @@ interface GroupDao {
      * would show nobody in it, one joined again would show those it had when the user was removed,
      * and one saved without its keys could not read what was sealed under them. The generations
      * and signature keys it held already stay, but for those read again. A rejoin waiting to be
-     * confirmed goes, see [RejoinConfirmationEntity]: a Welcome its creator wrote let the user in.
+     * confirmed goes, see [RejoinConfirmationEntity], and so does a lock-out, see
+     * [LockedOutGroupEntity]: a Welcome its creator wrote let the user in.
      */
     @Transaction
     suspend fun upsertWithMembers(
@@ -285,6 +288,7 @@ interface GroupDao {
         signatureKeys: List<GroupMemberSignatureKeyEntity>,
     ) {
         deleteRejoinConfirmation(groupUuid = group.uuid)
+        deleteLockOut(groupUuid = group.uuid)
         upsert(groupEntity = group)
         replaceMembers(groupUuid = group.uuid, members = members)
         upsertKeys(keys = keys)
@@ -324,13 +328,15 @@ interface GroupDao {
      * The change to its members pending for it goes with it, see [PendingMembershipChangeEntity]: a
      * removal of those who departed or an update of the user's own leaf, the changes a member who
      * may leave makes, which the leave makes moot whether or not the server took them. Left, it
-     * would be sent again by every sync, from a group whose MLS state the leave deletes.
+     * would be sent again by every sync, from a group whose MLS state the leave deletes. So does a
+     * lock-out, see [LockedOutGroupEntity], which the leave answers.
      */
     @Transaction
     suspend fun markLeftAndOweLeave(groupUuid: String) {
         markLeft(uuid = groupUuid)
         insertDeclined(declined = DeclinedGroupEntity(groupUuid = groupUuid))
         deleteMembershipChange(groupUuid = groupUuid)
+        deleteLockOut(groupUuid = groupUuid)
     }
 
     /**
@@ -498,6 +504,30 @@ interface GroupDao {
     /** Records that the group [groupUuid] was confirmed, or waits on nobody any more. */
     @Query("DELETE FROM RejoinConfirmationEntity WHERE groupUuid = :groupUuid")
     suspend fun deleteRejoinConfirmation(groupUuid: String)
+
+    /** Records that the user is locked out of a group, see [LockedOutGroupEntity]. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLockOut(lockOut: LockedOutGroupEntity)
+
+    @Query("DELETE FROM LockedOutGroupEntity WHERE groupUuid = :groupUuid")
+    suspend fun deleteLockOut(groupUuid: String)
+
+    /**
+     * Whether the user is locked out of the group [groupUuid], see [LockedOutGroupEntity], and still
+     * in it: one they are out of since is read-only anyway.
+     */
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM LockedOutGroupEntity l JOIN GroupEntity g ON g.uuid = l.groupUuid
+        WHERE l.groupUuid = :groupUuid AND g.isLeft = false)""",
+    )
+    suspend fun isLockedOut(groupUuid: String): Boolean
+
+    /** Whether the user is locked out of the group [groupUuid] and still in it, as it changes, see [isLockedOut]. */
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM LockedOutGroupEntity l JOIN GroupEntity g ON g.uuid = l.groupUuid
+        WHERE l.groupUuid = :groupUuid AND g.isLeft = false)""",
+    )
+    fun isLockedOutAsFlow(groupUuid: String): Flow<Boolean>
 
     /**
      * Every Commit of the user's the server has not been heard to take, or whose taking this device

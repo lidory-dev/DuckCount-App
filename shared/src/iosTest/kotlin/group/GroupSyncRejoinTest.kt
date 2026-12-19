@@ -4,6 +4,7 @@ import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
+import database.data.local.entity.LockedOutGroupEntity
 import database.data.local.entity.MembershipChangeKind
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.data.local.entity.RejoinConfirmationEntity
@@ -421,6 +422,34 @@ class GroupSyncRejoinTest {
     }
 
     /**
+     * Bob's key changed while he was out, his vault having lost the one it backed up: the GroupInfo
+     * Alice publishes holds him under the old one, which his library takes no rejoin under. The group
+     * is recorded as one he is locked out of, asked for no more, and never tried again.
+     */
+    @Test
+    fun `a member whose key changed while out is locked out and asks for the group no more`() = runBlocking<Unit> {
+        val newBob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 7 }, store = InMemoryMlsStore())
+        val bobBack = loggedBackIn(newBob, pinned = listOf(alice), contacts = setOf(ALICE))
+
+        assertNull(bobBack.sync().failure)
+        assertNull(aliceDevice.sync().failure)
+
+        val asked = server.requested.size
+
+        assertNull(bobBack.sync().failure)
+
+        assertEquals(setOf(GROUP), bobBack.lockedOut)
+        assertNull(bobBack.group().mlsGroupId)
+        assertTrue(bobBack.pending.isEmpty())
+
+        assertNull(bobBack.sync().failure)
+        assertNull(bobBack.sync().failure)
+
+        assertEquals(asked, server.requested.size)
+        assertNull(bobBack.group().mlsGroupId)
+    }
+
+    /**
      * Another member's Commit got there first: the state the rejoin was built in is deleted and the
      * rejoin dropped. The deletion holds the group's next rejoin to the epoch that Commit made, see
      * [uniffi.lib_duckcount.MlsClient.rejoinGroup], so a GroupInfo of the epoch the refusal ended,
@@ -759,7 +788,7 @@ class GroupSyncRejoinTest {
     /**
      * The server lists Mallory, whom no tree holds: the GroupInfo is not one of the group as the
      * server lists it, which another of the same epoch would not be either, so the request is made
-     * again and nothing is built.
+     * again and nothing is built, the tree holding Alice under her own key locking her out of nothing.
      */
     @Test
     fun `a GroupInfo whose tree is not the group the server lists is not rejoined from`() = runBlocking<Unit> {
@@ -776,6 +805,7 @@ class GroupSyncRejoinTest {
         assertEquals(listOf(ALICE, ALICE), server.requested)
         assertNull(aliceBack.group().mlsGroupId)
         assertFalse(aliceBack.client.holdsGroup(mlsGroupId = creation.mlsGroupId))
+        assertTrue(aliceBack.lockedOut.isEmpty())
     }
 
     /**
@@ -1219,6 +1249,9 @@ class GroupSyncRejoinTest {
         /** The groups owed the key to the user's profile anew, see [GroupEntity.handedProfileKeyHash]. */
         val owedProfileKey = mutableSetOf<String>()
 
+        /** The groups this device found itself locked out of, see [LockedOutGroupEntity]. */
+        val lockedOut = mutableSetOf<String>()
+
         var failsSave = false
         var failsStorageWithSave = false
         var diesBeforeSend = false
@@ -1311,6 +1344,8 @@ class GroupSyncRejoinTest {
                 confirmations[change.groupUuid] = confirmation
             },
             bookResend = sender::bookResend,
+            isLockedOut = { it in lockedOut },
+            recordLockOut = { lockedOut += it },
             send = { change, group, client ->
                 if (diesBeforeSend) {
                     diesBeforeSend = false

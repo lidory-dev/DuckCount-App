@@ -14,6 +14,8 @@ import app.lidory.duckcount.groupList.model.GroupHistory
 import app.lidory.duckcount.groupList.model.GroupMember
 import app.lidory.duckcount.groupList.model.GroupWithMembers
 import app.lidory.duckcount.groupList.model.KeyAlert
+import app.lidory.duckcount.groupList.model.LeaveResult
+import app.lidory.duckcount.groupList.model.LockOut
 import app.lidory.duckcount.groupList.model.User
 import app.lidory.duckcount.networking.NetworkConnectivity
 import app.lidory.duckcount.push.ContactNotifier
@@ -31,6 +33,7 @@ import group.GroupCreator
 import group.GroupEditor
 import group.GroupExpenseSync
 import group.GroupKeyAlerts
+import group.GroupLeaver
 import group.GroupSync
 import group.GroupSyncError
 import kotlinx.coroutines.CancellationException
@@ -58,6 +61,7 @@ class GroupListCallBacksImpl(
     private val contactNotifier: ContactNotifier,
     private val networkConnectivity: NetworkConnectivity,
     private val groupKeyAlerts: GroupKeyAlerts,
+    private val groupLeaver: GroupLeaver,
 ) : GroupListCallBacks {
 
     override val maxTitleLength: Int = MAX_TITLE_LENGTH
@@ -245,6 +249,19 @@ class GroupListCallBacksImpl(
         groupKeyAlerts.observe(groupUuid = uuid).map { alert ->
             alert?.let { KeyAlert(memberName = it.memberName, isCreator = it.isCreator) }
         }
+
+    override fun getLockOut(uuid: String): Flow<LockOut?> =
+        groupKeyAlerts.observeLockOut(groupUuid = uuid).map { lockOut ->
+            lockOut?.let { LockOut(creatorName = it.creatorName, isCreator = it.isCreator) }
+        }
+
+    override suspend fun leaveGroup(uuid: String): LeaveResult {
+        val left = groupLeaver.leave(groupUuid = uuid)
+
+        if (left is Result.Error) Log.w(TAG, "leaveGroup: could not leave the group: ${left.error}")
+
+        return left.toLeaveResult()
+    }
 
     override fun groupsSeen() = groupNotifier.clearGroups()
 }

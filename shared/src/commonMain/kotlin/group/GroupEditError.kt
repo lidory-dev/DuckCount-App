@@ -65,7 +65,8 @@ sealed interface GroupEditError : Error {
      * The server takes the group's information under a newer generation of its key than this device
      * holds, and syncing the group did not bring it: a Commit this device could not read yet, or
      * one it refused, which the user's device replaces once it can, see [GroupSync], or a group
-     * brought back after a log-out, which follows no epoch, see [GroupKeyChainError.NotHeld].
+     * brought back after a log-out, which follows no epoch, see [GroupKeyChainError.NotHeld], or
+     * one the user is locked out of, see [database.data.local.entity.LockedOutGroupEntity].
      * Nothing was written.
      */
     data object KeyNotCurrent : GroupEditError

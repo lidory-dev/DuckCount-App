@@ -28,9 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lidory.duckcount.android.ui.constant.Padding
 import app.lidory.duckcount.groupList.component.GroupActionDropDownMenu
+import app.lidory.duckcount.groupList.component.GroupLeaveDialog
 import app.lidory.duckcount.groupList.component.GroupPager
 import app.lidory.duckcount.groupList.component.KeyChangeNotice
 import app.lidory.duckcount.groupList.component.LeftGroupNotice
+import app.lidory.duckcount.groupList.component.LockedOutNotice
 import app.lidory.duckcount.groupList.component.UnreadableExpensesNotice
 import app.lidory.duckcount.groupList.tab.BalanceTab
 import app.lidory.duckcount.groupList.tab.ExpenseTab
@@ -113,8 +115,11 @@ fun GroupDetailScreen(
         floatingActionButton = {
             AnimatedVisibility(
                 // No expense added to a group the user is no longer in, which stays read-only, nor
-                // to one whose key-change alert they have yet to settle.
-                visible = pagerState.currentPage == 0 && state.groupWithMembers?.isLeft == false && state.keyAlert == null,
+                // to one whose key-change alert they have yet to settle, nor to one they are locked out of.
+                visible = pagerState.currentPage == 0 &&
+                    state.groupWithMembers?.isLeft == false &&
+                    state.keyAlert == null &&
+                    state.lockOut == null,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
@@ -148,6 +153,15 @@ fun GroupDetailScreen(
                 )
             }
 
+            state.lockOut?.let { lockOut ->
+                LockedOutNotice(
+                    modifier = Modifier.padding(horizontal = Padding.medium, vertical = Padding.small),
+                    lockOut = lockOut,
+                    leaveFailure = state.leaveFailure,
+                    onLeave = viewModel::askLeave,
+                )
+            }
+
             // Above every tab: the balances and what is left to settle up leave them out too.
             if (state.unreadableExpenseCount > 0) {
                 UnreadableExpensesNotice(
@@ -164,5 +178,14 @@ fun GroupDetailScreen(
                 settleUpContent = settleUpContent,
             )
         }
+    }
+
+    if (state.isLeaveAsked) {
+        GroupLeaveDialog(
+            groupTitle = state.groupWithMembers?.title ?: "",
+            isLeaving = state.isLeaving,
+            onDismiss = viewModel::cancelLeave,
+            onConfirm = viewModel::leave,
+        )
     }
 }

@@ -2,12 +2,15 @@ package app.lidory.duckcount.groupList.callBacks
 
 import app.lidory.duckcount.groupList.model.Currency
 import app.lidory.duckcount.groupList.model.Group
+import app.lidory.duckcount.groupList.model.GroupCreationFailure
 import app.lidory.duckcount.groupList.model.GroupCreationResult
 import app.lidory.duckcount.groupList.model.GroupEditError
 import app.lidory.duckcount.groupList.model.GroupHistory
 import app.lidory.duckcount.groupList.model.GroupMember
 import app.lidory.duckcount.groupList.model.GroupWithMembers
 import app.lidory.duckcount.groupList.model.KeyAlert
+import app.lidory.duckcount.groupList.model.LeaveResult
+import app.lidory.duckcount.groupList.model.LockOut
 import app.lidory.duckcount.groupList.model.User
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -121,6 +124,15 @@ interface GroupListCallBacks {
      * group's screen tells the user, who settles it from the screen [GroupKeyAlertCallBacks] serves.
      */
     fun getKeyAlert(uuid: String): Flow<KeyAlert?> = flowOf(null)
+
+    /**
+     * Emits the user's lock-out from the group [uuid], or null while there is none, see [LockOut]:
+     * the group's screen tells the user, who leaves it from there for its creator to let them in.
+     */
+    fun getLockOut(uuid: String): Flow<LockOut?> = flowOf(null)
+
+    /** Takes the user out of the group [uuid], as its settings do, see [GroupSettingsCallBacks.leaveGroup]. */
+    suspend fun leaveGroup(uuid: String): LeaveResult = LeaveResult.Failed(failure = GroupCreationFailure.UNKNOWN)
 
     /**
      * Called when the group list is in front of the user.

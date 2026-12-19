@@ -10,6 +10,7 @@ import database.data.local.entity.GroupKeyAlertEntity
 import database.data.local.entity.GroupKeyEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.GroupMemberSignatureKeyEntity
+import database.data.local.entity.LockedOutGroupEntity
 import database.data.local.entity.IdentityConflictEntity
 import database.data.local.entity.ListedGroupExpenseEntity
 import database.data.local.entity.MembershipChangeKind
@@ -536,6 +537,55 @@ class GroupDaoTest {
             )
 
             assertFalse(database.groupDao.isAwaitingConfirmation(groupUuid = GROUP))
+        }
+    }
+
+    /**
+     * A lock-out holds while the user is in the group, and goes once its creator lets them in again,
+     * once they leave it, or once it is forgotten, see [LockedOutGroupEntity].
+     */
+    @Test
+    fun `a lock-out holds until the group is joined again left or forgotten`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP))
+            database.groupDao.insertLockOut(LockedOutGroupEntity(groupUuid = GROUP))
+
+            assertTrue(database.groupDao.isLockedOut(groupUuid = GROUP))
+            assertFalse(database.groupDao.isLockedOut(groupUuid = OTHER_GROUP))
+
+            database.groupDao.upsertWithMembers(
+                group = groupOf(GROUP),
+                members = listOf(memberOf(ALICE)),
+                keys = emptyList(),
+                signatureKeys = emptyList(),
+            )
+
+            assertFalse(database.groupDao.isLockedOut(groupUuid = GROUP))
+
+            database.groupDao.insertLockOut(LockedOutGroupEntity(groupUuid = GROUP))
+            database.groupDao.markLeftAndOweLeave(groupUuid = GROUP)
+
+            assertFalse(database.groupDao.isLockedOut(groupUuid = GROUP))
+
+            database.groupDao.insert(groupOf(OTHER_GROUP))
+            database.groupDao.insertLockOut(LockedOutGroupEntity(groupUuid = OTHER_GROUP))
+            database.groupDao.forgetDeleted(groupUuid = OTHER_GROUP)
+
+            assertFalse(database.groupDao.isLockedOut(groupUuid = OTHER_GROUP))
+        }
+    }
+
+    /** One its creator removed the user from is read-only anyway: the lock-out no longer counts. */
+    @Test
+    fun `a lock-out no longer counts once the user is out of the group`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            database.groupDao.insert(groupOf(GROUP))
+            database.groupDao.insertLockOut(LockedOutGroupEntity(groupUuid = GROUP))
+
+            database.groupDao.markLeft(uuid = GROUP)
+
+            assertFalse(database.groupDao.isLockedOut(groupUuid = GROUP))
+            assertFalse(database.groupDao.isLockedOutAsFlow(groupUuid = GROUP).first())
         }
     }
 

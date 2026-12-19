@@ -191,6 +191,14 @@ class GroupManagement(
                 warn("keyAlert: could not read the alert: $failure")
             }
 
+    /** The user's lock-out from the group [groupUuid], or null while there is none, see [GroupKeyAlerts.observeLockOut]. */
+    fun lockOut(groupUuid: String): Flow<GroupLockOut?> =
+        flow { emitAll(groupKeyAlerts.observeLockOut(groupUuid = groupUuid)) }
+            .catch { failure ->
+                if (failure !is IllegalStateException) throw failure
+                warn("lockOut: could not read the lock-out: $failure")
+            }
+
     /** What there is to verify of the key the alert of the group [groupUuid] is about, see [GroupKeyAlerts.keyToVerify]. */
     suspend fun keyCheck(groupUuid: String): KeyCheck =
         guarded("keyCheck", KeyCheck.Failed(KeyChangeFailure.UNKNOWN)) {

@@ -98,6 +98,7 @@ class GroupExpenseWriter internal constructor(
     private val hasPendingCreation: suspend (groupUuid: String) -> Boolean,
     private val isAwaitingConfirmation: suspend (groupUuid: String) -> Boolean = { false },
     private val hasKeyAlert: suspend (groupUuid: String) -> Boolean = { false },
+    private val isLockedOut: suspend (groupUuid: String) -> Boolean = { false },
     private val shown: suspend (groupUuid: String, expenseUuid: String) -> ExpenseWithBeneficiariesEntity?,
     private val store: suspend (
         groupUuid: String,
@@ -137,6 +138,7 @@ class GroupExpenseWriter internal constructor(
         hasPendingCreation = groupDao::hasPendingCreation,
         isAwaitingConfirmation = groupDao::isAwaitingConfirmation,
         hasKeyAlert = groupDao::hasKeyAlert,
+        isLockedOut = groupDao::isLockedOut,
         shown = expenseDao::getGroupExpense,
         store = expenseDao::storeGroupExpenses,
         storeDeletions = expenseDao::storeGroupExpenseDeletions,
@@ -334,7 +336,8 @@ class GroupExpenseWriter internal constructor(
     /**
      * The group [groupUuid] as this device holds it, when something may be written in it: the user
      * is still in it, its creation is not waiting on the server, it waits on no key-change alert,
-     * see [GroupExpenseWriteError.KeyChanged], and a rejoin of it after a log-out
+     * see [GroupExpenseWriteError.KeyChanged], the user is not locked out of it, see
+     * [GroupExpenseWriteError.KeyNotCurrent], and a rejoin of it after a log-out
      * is not waiting on its members, see [GroupExpenseWriteError.AwaitingConfirmation], which the
      * groups are synced for first, a member's answer reading as nothing else would have it read.
      */
@@ -344,6 +347,8 @@ class GroupExpenseWriter internal constructor(
         if (hasPendingCreation(groupUuid)) return Result.Error(GroupExpenseWriteError.CreationPending)
 
         if (hasKeyAlert(groupUuid)) return Result.Error(GroupExpenseWriteError.KeyChanged)
+
+        if (isLockedOut(groupUuid)) return Result.Error(GroupExpenseWriteError.KeyNotCurrent)
 
         if (isAwaitingConfirmation(groupUuid)) {
             syncGroups()

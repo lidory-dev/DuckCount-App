@@ -1787,6 +1787,36 @@
         }
       }
     },
+    "Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask %@ to add you back." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Quittez-le, puis demandez à %@ de vous y rajouter."
+          }
+        }
+      }
+    },
+    "Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask the person who created it to add you back." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Quittez-le, puis demandez à la personne qui l’a créé de vous y rajouter."
+          }
+        }
+      }
+    },
+    "Your key changed since you were last in this group, so this phone can’t rejoin it. The others can keep using it, but nobody can be added to it any more. You can delete it from its settings." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Les autres peuvent continuer à l’utiliser, mais plus personne ne peut y être ajouté. Vous pouvez le supprimer depuis ses réglages."
+          }
+        }
+      }
+    },
     "Your phone asked another member’s phone for the group’s details. Check again in a moment." : {
       "localizations" : {
         "fr" : {

@@ -67,7 +67,9 @@ sealed interface GroupExpenseWriteError : Error {
      * The server takes writes in the group under a newer generation of its key than this device
      * holds, and syncing the group did not bring it: a Commit leading there could not be read yet,
      * or this device cannot read it, as for a group brought back after a log-out, see
-     * [GroupKeyChainError.NotHeld]. Nothing was written.
+     * [GroupKeyChainError.NotHeld], or one the user is locked out of, their key having changed, see
+     * [database.data.local.entity.LockedOutGroupEntity], which the others would not take a write of
+     * theirs in anyway. Nothing was written.
      */
     data object KeyNotCurrent : GroupExpenseWriteError
 

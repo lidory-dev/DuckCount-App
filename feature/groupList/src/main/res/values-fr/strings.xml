@@ -137,6 +137,9 @@
     <!-- Une alerte de changement de clé, GroupDetailScreen et GroupKeyVerificationScreen -->
     <string name="key_change_notice">La clé de %1$s a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée.</string>
     <string name="key_change_notice_unknown">La clé d’un membre a changé dans ce groupe. Rien ne peut y être ajouté tant que vous ne l’avez pas vérifiée.</string>
+    <string name="locked_out_notice">Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Quittez-le, puis demandez à %1$s de vous y rajouter.</string>
+    <string name="locked_out_notice_unknown_creator">Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Quittez-le, puis demandez à la personne qui l’a créé de vous y rajouter.</string>
+    <string name="locked_out_notice_creator">Votre clé a changé depuis votre dernier passage dans ce groupe, ce téléphone ne peut donc pas le rejoindre. Les autres peuvent continuer à l’utiliser, mais plus personne ne peut y être ajouté. Vous pouvez le supprimer depuis ses réglages.</string>
     <string name="key_change_verify">Vérifier</string>
     <string name="key_change_screen_title">Changement de clé</string>
     <string name="key_change_group_explanation">Un changement dans ce groupe donne à %1$s une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne.</string>

@@ -137,6 +137,9 @@
     <!-- A key-change alert, GroupDetailScreen and GroupKeyVerificationScreen -->
     <string name="key_change_notice">%1$s’s key changed in this group. Nothing can be added to it until you verify the key.</string>
     <string name="key_change_notice_unknown">A member’s key changed in this group. Nothing can be added to it until you verify the key.</string>
+    <string name="locked_out_notice">Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask %1$s to add you back.</string>
+    <string name="locked_out_notice_unknown_creator">Your key changed since you were last in this group, so this phone can’t rejoin it. Leave it, then ask the person who created it to add you back.</string>
+    <string name="locked_out_notice_creator">Your key changed since you were last in this group, so this phone can’t rejoin it. The others can keep using it, but nobody can be added to it any more. You can delete it from its settings.</string>
     <string name="key_change_verify">Verify</string>
     <string name="key_change_screen_title">Key change</string>
     <string name="key_change_group_explanation">A change in this group gives %1$s a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs.</string>

@@ -256,6 +256,12 @@ final class GroupCallBacksImpl: GroupCallBacks {
         }
     }
 
+    func lockOut(groupId: String) -> AsyncStream<GroupList.GroupLockOut?> {
+        stream(management.lockOut(groupUuid: groupId)) { value in
+            (value as? Shared.GroupLockOut).map { GroupList.GroupLockOut(creatorName: $0.creatorName, isCreator: $0.isCreator) }
+        }
+    }
+
     func keyCheck(groupId: String) async -> GroupList.KeyCheck {
         do {
             return try await management.keyCheck(groupUuid: groupId).keyCheck
