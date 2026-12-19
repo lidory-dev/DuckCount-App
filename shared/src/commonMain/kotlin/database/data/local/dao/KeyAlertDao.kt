@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import database.data.local.entity.ChannelKeyAlertEntity
+import database.data.local.entity.ContactKeyChangeEntity
 import database.data.local.entity.DirectChannelEntity
 import database.data.local.entity.GroupKeyAlertEntity
 import kotlinx.coroutines.flow.Flow
@@ -102,19 +103,57 @@ interface KeyAlertDao {
     )
     suspend fun hasChannelAlert(peerUuid: String): Boolean
 
-    /** Every peer whose channel waits on a key-change alert, see [hasChannelAlert]. */
+    /**
+     * Every peer whose channel waits on a key-change alert, see [hasChannelAlert], or whose key
+     * changed outside any channel, see [ContactKeyChangeEntity]: nothing from them is read.
+     */
     @Query(
         """SELECT a.peerUuid FROM ChannelKeyAlertEntity AS a JOIN DirectChannelEntity AS c ON c.peerUuid = a.peerUuid
-        WHERE a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)""",
+        WHERE a.mlsGroupId IN (c.mlsGroupId, c.previousMlsGroupId, c.olderMlsGroupId)
+        UNION SELECT peerUuid FROM ContactKeyChangeEntity""",
     )
     suspend fun getAlertedPeerUuids(): List<String>
+
+    /**
+     * Records that the key of [peerUuid] changed outside any channel, see [ContactKeyChangeEntity],
+     * with the key a key package of theirs held, [signatureKey], when one was read, the newest read
+     * replacing any kept: one told of already when [isAnnounced]. Says whether none was recorded
+     * before.
+     */
+    @Transaction
+    suspend fun recordContactKeyChange(peerUuid: String, signatureKey: ByteArray?, isAnnounced: Boolean): Boolean {
+        val isNew = insertContactKeyChange(
+            change = ContactKeyChangeEntity(peerUuid = peerUuid, signatureKey = signatureKey, isAnnounced = isAnnounced),
+        ) != -1L
+
+        if (!isNew && signatureKey != null) setContactKeyChangeKey(peerUuid = peerUuid, signatureKey = signatureKey)
+
+        return isNew
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertContactKeyChange(change: ContactKeyChangeEntity): Long
+
+    /** Records [signatureKey] as the key a key package of [peerUuid]'s held, see [ContactKeyChangeEntity.signatureKey]. */
+    @Query("UPDATE ContactKeyChangeEntity SET signatureKey = :signatureKey WHERE peerUuid = :peerUuid")
+    suspend fun setContactKeyChangeKey(peerUuid: String, signatureKey: ByteArray)
+
+    @Query("SELECT * FROM ContactKeyChangeEntity WHERE peerUuid = :peerUuid")
+    suspend fun getContactKeyChange(peerUuid: String): ContactKeyChangeEntity?
+
+    @Query("SELECT * FROM ContactKeyChangeEntity WHERE peerUuid = :peerUuid")
+    fun getContactKeyChangeAsFlow(peerUuid: String): Flow<ContactKeyChangeEntity?>
+
+    @Query("DELETE FROM ContactKeyChangeEntity WHERE peerUuid = :peerUuid")
+    suspend fun deleteContactKeyChange(peerUuid: String)
 
     @Query("DELETE FROM ChannelKeyAlertEntity WHERE peerUuid = :peerUuid")
     suspend fun deleteChannelAlert(peerUuid: String)
 
     /**
      * Deletes every alert naming [memberUuid], of a group other than [groupUuid], or of the channel
-     * to them, in one transaction: the user pinned their key settling the alert of the group
+     * to them, and the change of their key recorded outside any channel, see
+     * [ContactKeyChangeEntity], in one transaction: the user pinned their key settling the alert of the group
      * [groupUuid], see `group.GroupKeyAlerts.confirm`, and every Commit or update those alerts held
      * is read again under that pin, taken, or raising an alert anew.
      */
@@ -122,16 +161,19 @@ interface KeyAlertDao {
     suspend fun deleteOtherAlertsNaming(memberUuid: String, groupUuid: String) {
         deleteGroupAlertsNaming(memberUuid = memberUuid, exceptGroupUuid = groupUuid)
         deleteChannelAlert(peerUuid = memberUuid)
+        deleteContactKeyChange(peerUuid = memberUuid)
     }
 
     /**
-     * Deletes the alert of the channel to [peerUuid] and every group alert naming them, in one
-     * transaction: the user pinned their key settling the channel's, see
+     * Deletes the alert of the channel to [peerUuid], the change of their key recorded outside any
+     * channel, see [ContactKeyChangeEntity], and every group alert naming them, in one transaction:
+     * the user pinned their key settling the channel's or the contact's, see
      * `channel.ChannelKeyAlerts.confirm`, and what each held is read again under that pin.
      */
     @Transaction
     suspend fun deleteAlertsNaming(peerUuid: String) {
         deleteChannelAlert(peerUuid = peerUuid)
+        deleteContactKeyChange(peerUuid = peerUuid)
         deleteGroupAlertsNaming(memberUuid = peerUuid, exceptGroupUuid = null)
     }
 
@@ -153,4 +195,11 @@ interface KeyAlertDao {
 
     @Query("UPDATE ChannelKeyAlertEntity SET isAnnounced = true WHERE peerUuid = :peerUuid")
     suspend fun markChannelAlertAnnounced(peerUuid: String)
+
+    /** Every contact whose key changed outside any channel, see [ContactKeyChangeEntity], that the user was not told of yet. */
+    @Query("SELECT * FROM ContactKeyChangeEntity WHERE isAnnounced = false")
+    suspend fun getUnannouncedContactKeyChanges(): List<ContactKeyChangeEntity>
+
+    @Query("UPDATE ContactKeyChangeEntity SET isAnnounced = true WHERE peerUuid = :peerUuid")
+    suspend fun markContactKeyChangeAnnounced(peerUuid: String)
 }

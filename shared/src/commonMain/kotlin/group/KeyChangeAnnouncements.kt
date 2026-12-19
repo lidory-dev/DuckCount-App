@@ -6,8 +6,9 @@ import database.data.local.dao.UserDao
 
 /**
  * A key-change alert the user is to be told of in a notification: in the group [groupUuid], titled
- * [groupTitle], see [GroupKeyAlerts], or, both null, in the channel to [memberUuid], see
- * `channel.ChannelKeyAlerts`. [memberName] is null while this device has yet to read it.
+ * [groupTitle], see [GroupKeyAlerts], or, both null, in the channel to [memberUuid], or of their key
+ * outside any channel, see `channel.ChannelKeyAlerts`. [memberName] is null while this device has yet
+ * to read it.
  */
 data class KeyChangeAnnouncement(
     val groupUuid: String?,
@@ -54,6 +55,17 @@ class KeyChangeAnnouncements(
             )
         }
 
-        return inGroups + inChannels
+        val ofContacts = keyAlertDao.getUnannouncedContactKeyChanges().map { change ->
+            keyAlertDao.markContactKeyChangeAnnounced(peerUuid = change.peerUuid)
+
+            KeyChangeAnnouncement(
+                groupUuid = null,
+                groupTitle = null,
+                memberUuid = change.peerUuid,
+                memberName = userDao.getDisplayName(uuid = change.peerUuid),
+            )
+        }
+
+        return inGroups + inChannels + ofContacts
     }
 }

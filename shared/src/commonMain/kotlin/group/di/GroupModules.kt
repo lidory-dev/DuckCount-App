@@ -79,6 +79,7 @@ val groupModule = module {
             groupKeyCopies = get(),
             profileKeyVault = get(),
             memberProfileRepository = get(),
+            keyAlertDao = get(),
         )
     }
 
@@ -123,6 +124,7 @@ val groupModule = module {
             // The sync removes those who departed through this very changer.
             groupSync = lazy { get<GroupSync>() },
             groupSyncAnnouncer = get(),
+            keyAlertDao = get(),
         )
     }
 

@@ -6,6 +6,7 @@ import contact.ContactSyncError
 import database.data.local.dao.ContactDao
 import database.data.local.dao.GroupDao
 import database.data.local.dao.IdentityConflictDao
+import database.data.local.dao.KeyAlertDao
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.PendingMembershipChangeEntity
 import database.data.remote.EncryptedFieldDto
@@ -25,6 +26,7 @@ import mls.encryptApplicationMessage
 import mls.isRetryable
 import mls.removeMembersFrom
 import mls.rosterOf
+import mls.signatureKeyOf
 import mls.updateIn
 import uniffi.lib_duckcount.MlsClient
 import uniffi.lidory_crypto_core.MlsException
@@ -151,6 +153,7 @@ class GroupMembershipChanger internal constructor(
     private val learnedProfileKey: suspend (userUuid: String) -> ByteArray?,
     private val oweProfileKey: suspend (groupUuid: String) -> Unit,
     private val syncGroups: suspend () -> Unit,
+    private val recordContactKeyChange: suspend (peerUuid: String, signatureKey: ByteArray) -> Unit = { _, _ -> },
 ) {
     /**
      * [groupSync] is lazy: the sync removes those who departed through this very changer, see
@@ -169,6 +172,7 @@ class GroupMembershipChanger internal constructor(
         memberProfileRepository: MemberProfileRepository,
         groupSync: Lazy<GroupSync>,
         groupSyncAnnouncer: GroupSyncAnnouncer,
+        keyAlertDao: KeyAlertDao,
     ) : this(
         userUuid = ::getAuthenticatedUserUuid,
         restoreContacts = contactRepository::restore,
@@ -195,6 +199,9 @@ class GroupMembershipChanger internal constructor(
         // As for an expense, see GroupExpenseWriter: what it reads of the other groups is read
         // once, so it is told about here, or never.
         syncGroups = { groupSyncAnnouncer.announce(pass = groupSync.value.sync(contactsTakenIn = false)) },
+        recordContactKeyChange = { peerUuid, signatureKey ->
+            keyAlertDao.recordContactKeyChange(peerUuid = peerUuid, signatureKey = signatureKey, isAnnounced = true)
+        },
     )
 
     /**
@@ -628,8 +635,12 @@ class GroupMembershipChanger internal constructor(
             } catch (exception: MlsException) {
                 return@withContext Result.Error(
                     when {
-                        exception is MlsException.IdentityKeyMismatch ->
+                        exception is MlsException.IdentityKeyMismatch -> {
+                            // For the user to verify from the contact's page, see channel.ChannelKeyAlerts.
+                            keyPackages.signatureKeyOf(userUuid = exception.v1)?.let { recordContactKeyChange(exception.v1, it) }
+
                             GroupMembershipError.IdentityChanged(userUuids = setOf(exception.v1))
+                        }
 
                         exception is MlsException.UnusableKeyPackages ->
                             GroupMembershipError.Unreachable(userUuids = exception.v1.toSet())

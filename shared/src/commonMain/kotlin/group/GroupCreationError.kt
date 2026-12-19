@@ -29,7 +29,9 @@ sealed interface GroupCreationError : Error {
      * Whose key package carries a signature key other than the one this device pinned for them,
      * or whom the vault pins yet another one for, which blocks them, see
      * [database.data.local.entity.IdentityConflictEntity]. Either they legitimately got a new
-     * identity, or somebody is impersonating them, and nothing here can tell which.
+     * identity, or somebody is impersonating them, and nothing here can tell which: the key the
+     * package held is recorded for the user to verify from the contact's page, see
+     * [database.data.local.entity.ContactKeyChangeEntity].
      *
      * The library stops at the first such member, so this names one alone unless they were
      * blocked already.

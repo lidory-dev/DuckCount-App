@@ -35,7 +35,7 @@ struct ContactKeyVerificationView: View {
                     .font(.app(.title2))
 
                 Text(
-                    "\(name)’s phone used a key your phone doesn’t know in your conversation. Either their key really changed, or someone is passing their own key off as theirs.",
+                    "\(name)’s phone uses a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs.",
                     bundle: .module
                 )
 

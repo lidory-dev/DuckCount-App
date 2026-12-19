@@ -28,6 +28,7 @@ val channelModule = module {
             contactRepository = get(),
             directChannelRepository = get(),
             wakeList = get(),
+            keyPackageApi = get(),
         )
     }
 }

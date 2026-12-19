@@ -11,6 +11,7 @@ import database.data.local.dao.BlockedUserDao
 import database.data.local.dao.IdentityConflictDao
 import database.data.local.dao.KeyAlertDao
 import database.data.local.entity.ChannelKeyAlertEntity
+import database.data.local.entity.ContactKeyChangeEntity
 import database.data.remote.AcknowledgeDirectMessagesBody
 import database.data.remote.DirectMessageApi
 import database.data.remote.DirectMessageDto
@@ -133,6 +134,8 @@ class DirectMessageSync internal constructor(
         peerUuid: String,
         mlsGroupId: ByteArray,
     ) -> Boolean = { _, _, _ -> true },
+    private val isContact: suspend (peerUuid: String) -> Boolean = { false },
+    private val recordContactKeyChange: suspend (peerUuid: String) -> Unit = {},
 ) {
     internal constructor(
         directMessageApi: DirectMessageApi,
@@ -172,6 +175,10 @@ class DirectMessageSync internal constructor(
         alertedPeers = keyAlertDao::getAlertedPeerUuids,
         recordKeyAlert = keyAlertDao::recordChannelAlert,
         keepAlertGroup = directChannelRepository::keepAlertGroup,
+        isContact = contactRepository::isContact,
+        recordContactKeyChange = { peerUuid ->
+            keyAlertDao.recordContactKeyChange(peerUuid = peerUuid, signatureKey = null, isAnnounced = false)
+        },
     )
 
     /**
@@ -382,6 +389,15 @@ class DirectMessageSync internal constructor(
             val joined = try {
                 join(client = client, message = message, welcome = envelope.welcome, joinedGroups = joinedGroups)
             } catch (exception: MlsException) {
+                // A contact's, under another key than the one pinned for them: their key changed,
+                // or somebody passes a key off as theirs. Left on the server with what follows it
+                // until the user settles it, see channel.ChannelKeyAlerts, read again then.
+                if (exception is MlsException.IdentityKeyMismatch && isContact(message.senderUserUuid)) {
+                    recordContactKeyChange(message.senderUserUuid)
+
+                    return Delivery.Held
+                }
+
                 // A Welcome that was already used, was never ours, is for a group already
                 // joined, or seats anybody but the sender, is simply not a way in. Storage
                 // failing says nothing about the Welcome, so that one is tried again.
@@ -550,7 +566,8 @@ private sealed interface Delivery {
 
     /**
      * Left on the server, unread, with everything after it from the same sender, for a key-change
-     * alert the user settles, see [ChannelMessageReading.KeyChanged]: nothing failed.
+     * alert the user settles, see [ChannelMessageReading.KeyChanged], or a contact's invitation
+     * holding a key other than theirs, see [ContactKeyChangeEntity]: nothing failed.
      */
     data object Held : Delivery
 

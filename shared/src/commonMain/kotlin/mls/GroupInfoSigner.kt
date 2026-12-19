@@ -105,8 +105,8 @@ private fun TlsReader.leafUserUuid(): String? {
     return if (credentialType == BASIC_CREDENTIAL) identity.decodeToString() else null
 }
 
-/** Reads what [bytes] hold in order, every read returning null past their end. */
-private class TlsReader(private val bytes: ByteArray) {
+/** Reads what [bytes] hold in order, every read returning null past their end, as RFC 9420 writes them. */
+internal class TlsReader(private val bytes: ByteArray) {
     private var at = 0
 
     val isAtEnd: Boolean

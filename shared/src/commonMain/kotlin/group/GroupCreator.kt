@@ -6,6 +6,7 @@ import contact.ContactSyncError
 import database.data.local.dao.ContactDao
 import database.data.local.dao.GroupDao
 import database.data.local.dao.IdentityConflictDao
+import database.data.local.dao.KeyAlertDao
 import database.data.local.entity.GroupEntity
 import database.data.local.entity.GroupMemberEntity
 import database.data.local.entity.PendingGroupCreationEntity
@@ -21,6 +22,7 @@ import mls.createGroupOf
 import mls.deleteGroupQuietly
 import mls.epochKeyIn
 import mls.isRetryable
+import mls.signatureKeyOf
 import uniffi.lib_duckcount.MlsClient
 import uniffi.lib_duckcount.newGroupId
 import uniffi.lib_duckcount.profileEncryptionKeyPartialHash
@@ -100,6 +102,7 @@ class GroupCreator internal constructor(
     private val contactProfileKey: suspend (userUuid: String) -> ByteArray?,
     private val learnedProfileKey: suspend (userUuid: String) -> ByteArray?,
     private val now: () -> Long = ::nowEpochMilliseconds,
+    private val recordContactKeyChange: suspend (peerUuid: String, signatureKey: ByteArray) -> Unit = { _, _ -> },
 ) {
     constructor(
         contactRepository: ContactRepository,
@@ -112,6 +115,7 @@ class GroupCreator internal constructor(
         groupKeyCopies: GroupKeyCopies,
         profileKeyVault: ProfileKeyVault,
         memberProfileRepository: MemberProfileRepository,
+        keyAlertDao: KeyAlertDao,
     ) : this(
         userUuid = ::getAuthenticatedUserUuid,
         restoreContacts = contactRepository::restore,
@@ -126,6 +130,9 @@ class GroupCreator internal constructor(
         ownProfileKey = { (profileKeyVault.getOrCreateProfileEncryptionKey() as? Result.Success)?.data },
         contactProfileKey = { userUuid -> contactDao.get(userUuid = userUuid)?.profileEncryptionKey },
         learnedProfileKey = memberProfileRepository::keyFor,
+        recordContactKeyChange = { peerUuid, signatureKey ->
+            keyAlertDao.recordContactKeyChange(peerUuid = peerUuid, signatureKey = signatureKey, isAnnounced = true)
+        },
     )
 
     /**
@@ -301,8 +308,12 @@ class GroupCreator internal constructor(
         } catch (exception: MlsException) {
             return Result.Error(
                 when {
-                    exception is MlsException.IdentityKeyMismatch ->
+                    exception is MlsException.IdentityKeyMismatch -> {
+                        // For the user to verify from the contact's page, see channel.ChannelKeyAlerts.
+                        keyPackages.signatureKeyOf(userUuid = exception.v1)?.let { recordContactKeyChange(exception.v1, it) }
+
                         GroupCreationError.IdentityChanged(userUuids = setOf(exception.v1))
+                    }
 
                     exception is MlsException.UnusableKeyPackages ->
                         GroupCreationError.Unreachable(userUuids = exception.v1.toSet())

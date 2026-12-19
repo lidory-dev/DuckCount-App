@@ -24,9 +24,14 @@ private val OLDER = byteArrayOf(3, 3)
 private val DROPPED = byteArrayOf(4, 4)
 private val DROPPED_BEFORE = byteArrayOf(5, 5)
 
+/** Signature keys a contact's key packages held, the older and the newer. */
+private val OLD_KEY = ByteArray(32) { 1 }
+private val NEW_KEY = ByteArray(32) { 2 }
+
 /**
  * Which key-change alerts of channels hold anything back, see [KeyAlertDao.hasChannelAlert], and are
- * shown or announced, run on the database itself: those naming a group their channel holds.
+ * shown or announced, run on the database itself: those naming a group their channel holds. And
+ * what a contact's key changed outside any channel keeps, see [KeyAlertDao.recordContactKeyChange].
  */
 class KeyAlertDaoTest {
 
@@ -121,6 +126,57 @@ class KeyAlertDaoTest {
             assertNull(dao.getChannelAlert(peerUuid = BOB))
             assertNull(dao.getChannelAlertAsFlow(peerUuid = BOB).first())
             assertTrue(dao.getUnannouncedChannelAlerts().isEmpty())
+        }
+    }
+
+    /**
+     * A contact's key changed outside any channel: recorded once, the newest key a key package held
+     * replacing the one kept, none read leaving it, their messages held, and told of once.
+     */
+    @Test
+    fun `a contact's key change keeps the newest key read and holds what they send`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            val dao = database.keyAlertDao
+
+            assertTrue(dao.recordContactKeyChange(peerUuid = BOB, signatureKey = null, isAnnounced = false))
+            assertNull(assertNotNull(dao.getContactKeyChange(peerUuid = BOB)).signatureKey)
+            assertEquals(listOf(BOB), dao.getAlertedPeerUuids())
+
+            assertFalse(dao.recordContactKeyChange(peerUuid = BOB, signatureKey = OLD_KEY, isAnnounced = false))
+            assertContentEquals(OLD_KEY, dao.getContactKeyChange(peerUuid = BOB)?.signatureKey)
+
+            dao.recordContactKeyChange(peerUuid = BOB, signatureKey = null, isAnnounced = false)
+            assertContentEquals(OLD_KEY, dao.getContactKeyChange(peerUuid = BOB)?.signatureKey)
+
+            dao.recordContactKeyChange(peerUuid = BOB, signatureKey = NEW_KEY, isAnnounced = false)
+            assertContentEquals(NEW_KEY, dao.getContactKeyChangeAsFlow(peerUuid = BOB).first()?.signatureKey)
+
+            assertEquals(listOf(BOB), dao.getUnannouncedContactKeyChanges().map { it.peerUuid })
+            dao.markContactKeyChangeAnnounced(peerUuid = BOB)
+            assertTrue(dao.getUnannouncedContactKeyChanges().isEmpty())
+
+            // The user was looking at it: nothing to tell.
+            dao.recordContactKeyChange(peerUuid = CAROL, signatureKey = NEW_KEY, isAnnounced = true)
+            assertTrue(dao.getUnannouncedContactKeyChanges().isEmpty())
+        }
+    }
+
+    /** Settled by the user pinning the contact's key, through it or another alert naming them. */
+    @Test
+    fun `a contact's key change goes with every alert naming them`() = runBlocking<Unit> {
+        withInMemoryDatabase { database ->
+            val dao = database.keyAlertDao
+
+            dao.recordContactKeyChange(peerUuid = BOB, signatureKey = NEW_KEY, isAnnounced = false)
+            dao.deleteAlertsNaming(peerUuid = BOB)
+
+            assertNull(dao.getContactKeyChange(peerUuid = BOB))
+            assertTrue(dao.getAlertedPeerUuids().isEmpty())
+
+            dao.recordContactKeyChange(peerUuid = BOB, signatureKey = NEW_KEY, isAnnounced = false)
+            dao.deleteOtherAlertsNaming(memberUuid = BOB, groupUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+
+            assertNull(dao.getContactKeyChange(peerUuid = BOB))
         }
     }
 

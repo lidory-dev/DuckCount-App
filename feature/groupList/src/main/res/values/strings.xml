@@ -50,8 +50,8 @@
         <item quantity="other">%1$s can’t be added to a group yet</item>
     </plurals>
     <plurals name="group_creation_error_identity_changed">
-        <item quantity="one">Your safety number with %1$s has changed, so the group was not created</item>
-        <item quantity="other">Your safety numbers with %1$s have changed, so the group was not created</item>
+        <item quantity="one">Your safety number with %1$s has changed, so the group was not created. Verify it from their contact page first</item>
+        <item quantity="other">Your safety numbers with %1$s have changed, so the group was not created. Verify them from their contact pages first</item>
     </plurals>
     <plurals name="group_creation_error_unreachable">
         <item quantity="one">%1$s can’t be invited right now, please try again later</item>
@@ -88,8 +88,8 @@
         <item quantity="other">%1$s can’t be added to a group yet</item>
     </plurals>
     <plurals name="group_members_error_identity_changed">
-        <item quantity="one">Your safety number with %1$s has changed, so nobody was added</item>
-        <item quantity="other">Your safety numbers with %1$s have changed, so nobody was added</item>
+        <item quantity="one">Your safety number with %1$s has changed, so nobody was added. Verify it from their contact page, then add them again</item>
+        <item quantity="other">Your safety numbers with %1$s have changed, so nobody was added. Verify them from their contact pages, then add them again</item>
     </plurals>
     <plurals name="group_members_error_unreachable">
         <item quantity="one">%1$s can’t be added right now, please try again later</item>

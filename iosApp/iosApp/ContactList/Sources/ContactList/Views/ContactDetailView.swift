@@ -43,7 +43,7 @@ public struct ContactDetailView: View {
                             .appBackground()
                     } label: {
                         Label {
-                            Text("\(name)’s key changed in your conversation. Nothing they send is read until you verify it.", bundle: .module)
+                            Text("\(name)’s key changed. Nothing they send is read until you verify it.", bundle: .module)
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
                         }

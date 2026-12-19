@@ -58,6 +58,7 @@ import util.nowEpochMilliseconds
 import vault.VaultApi
 import vault.VaultError
 import vault.VaultRepository
+import kotlin.io.encoding.Base64
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -1398,6 +1399,88 @@ class ChannelLeafRenewalTest {
         assertTrue(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
     }
 
+    /**
+     * Bob's key changed, his vault having lost the one it backed up, and his new phone invites Alice
+     * into a new channel: her device, which pins his old key, refuses the invitation, records his key
+     * as changed and holds what he sends, telling her of it once. The key a key package of his holds
+     * shows the digits his phone does; confirmed, it is pinned, the invitation joined, and what he
+     * sent read in the new channel.
+     */
+    @Test
+    fun `a contact's invitation under another key is held as their key change and joined once confirmed`() =
+        runBlocking<Unit> {
+            aliceDevice.holdChannel(dueAt = null)
+
+            val newBob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 8 }, store = InMemoryMlsStore())
+            newBob.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+
+            val invitation = newBob.createGroupWith(invitee = alice.inviteeKeyPackage())
+            val hello = newBob.encryptApplicationMessage(mlsGroupId = invitation.mlsGroupId, payload = "from Bob's new phone".encodeToByteArray())
+            val stored = server.deliver(BOB, ALICE, invitation.mlsGroupId, hello, welcome = invitation.welcome)
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            val change = assertNotNull(aliceDevice.database.keyAlertDao.getContactKeyChange(peerUuid = BOB))
+
+            assertNull(change.signatureKey)
+            assertTrue(stored.uuid !in aliceDevice.acknowledged)
+            assertTrue(aliceDevice.offered.isEmpty())
+            assertEquals(listOf(BOB), aliceDevice.announcements.takeUnannounced().map { it.memberUuid })
+            assertTrue(aliceDevice.announcements.takeUnannounced().isEmpty())
+            assertNotNull(aliceDevice.keyAlerts.observe(peerUuid = BOB).first())
+
+            // Held, pass after pass.
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+            assertEquals(1, server.waitingFor(ALICE).size)
+
+            aliceDevice.keyPackages[BOB] = Base64.Default.encode(newBob.inviteeKeyPackage().keyPackage)
+
+            val found = assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+            assertEquals(newBob.safetyNumberForKey(peerUserUuid = ALICE, peerSignatureKey = alice.signaturePublicKey()), found.safetyNumber)
+            assertContentEquals(newBob.signaturePublicKey(), aliceDevice.database.keyAlertDao.getContactKeyChange(peerUuid = BOB)?.signatureKey)
+
+            assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.confirm(peerUuid = BOB, safetyNumber = found.safetyNumber))
+
+            assertContentEquals(newBob.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+            assertNull(aliceDevice.database.keyAlertDao.getContactKeyChange(peerUuid = BOB))
+            assertNull(aliceDevice.keyAlerts.observe(peerUuid = BOB).first())
+
+            assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+            assertEquals(listOf("from Bob's new phone"), aliceDevice.offered)
+            assertContentEquals(invitation.mlsGroupId, aliceDevice.channel().mlsGroupId)
+            assertTrue(server.waitingFor(ALICE).isEmpty())
+        }
+
+    /** Alice found Bob's new key not his: he is blocked, his invitation read no more, and the change goes. */
+    @Test
+    fun `a contact's changed key found not genuine has them blocked and nothing of theirs read`() = runBlocking<Unit> {
+        aliceDevice.holdChannel(dueAt = null)
+
+        val newBob = MlsClient(userUuid = BOB, secret = ByteArray(32) { 8 }, store = InMemoryMlsStore())
+        newBob.pinIdentity(userUuid = ALICE, signatureKey = alice.signaturePublicKey())
+
+        val invitation = newBob.createGroupWith(invitee = alice.inviteeKeyPackage())
+        val hello = newBob.encryptApplicationMessage(mlsGroupId = invitation.mlsGroupId, payload = "from Bob's new phone".encodeToByteArray())
+        server.deliver(BOB, ALICE, invitation.mlsGroupId, hello, welcome = invitation.welcome)
+
+        aliceDevice.sync()
+        aliceDevice.keyPackages[BOB] = Base64.Default.encode(newBob.inviteeKeyPackage().keyPackage)
+        assertIs<KeyToVerify.Found>(aliceDevice.keyToVerify())
+
+        assertEquals(Result.Success(Unit), aliceDevice.keyAlerts.reject(peerUuid = BOB))
+
+        assertContentEquals(bob.signaturePublicKey(), alice.pinnedSignatureKey(userUuid = BOB))
+        assertNull(aliceDevice.database.keyAlertDao.getContactKeyChange(peerUuid = BOB))
+        assertTrue(aliceDevice.database.identityConflictDao.isBlocked(peerUuid = BOB))
+
+        assertIs<Result.Success<Unit>>(aliceDevice.sync())
+
+        assertTrue(aliceDevice.offered.isEmpty())
+        assertTrue(server.waitingFor(ALICE).isEmpty())
+    }
+
     /** Asserts that the user's leaf in [channel] was renewed at [renewedAt]: due a period on, give or take. */
     private fun assertRenewedAt(channel: DirectChannelEntity, renewedAt: Long) {
         val dueAt = assertNotNull(channel.leafRenewalDueAt)
@@ -1618,7 +1701,7 @@ class ChannelLeafRenewalTest {
                 Result.Success(Unit)
             },
             client = { Result.Success(client) },
-            isBlocked = { false },
+            isBlocked = database.identityConflictDao::isBlocked,
             isGroup = { false },
             completeAcceptanceIn = { _, _, _ -> Result.Success(Unit) },
             isKnownPeer = { true },
@@ -1632,7 +1715,14 @@ class ChannelLeafRenewalTest {
             alertedPeers = database.keyAlertDao::getAlertedPeerUuids,
             recordKeyAlert = database.keyAlertDao::recordChannelAlert,
             keepAlertGroup = channels::keepAlertGroup,
+            isContact = { true },
+            recordContactKeyChange = { peerUuid ->
+                database.keyAlertDao.recordContactKeyChange(peerUuid = peerUuid, signatureKey = null, isAnnounced = false)
+            },
         )
+
+        /** The key package the server hands out next for each user, Base64, as it does. */
+        val keyPackages = mutableMapOf<String, String>()
 
         /** Whether the vault refuses the pin a key-change alert's settling replaces there. */
         var vaultRefuses = false
@@ -1678,6 +1768,13 @@ class ChannelLeafRenewalTest {
             },
             forget = channels::forget,
             block = { database.identityConflictDao.insert(IdentityConflictEntity(peerUuid = it)) },
+            contactKeyChange = database.keyAlertDao::getContactKeyChange,
+            contactKeyChangeAsFlow = database.keyAlertDao::getContactKeyChangeAsFlow,
+            keepContactKey = database.keyAlertDao::setContactKeyChangeKey,
+            deleteContactKeyChange = database.keyAlertDao::deleteContactKeyChange,
+            consumeKeyPackage = { peerUuid ->
+                keyPackages[peerUuid]?.let { Result.Success(it) } ?: Result.Error(NetworkError.NOT_FOUND)
+            },
         )
 
         val announcements = KeyChangeAnnouncements(

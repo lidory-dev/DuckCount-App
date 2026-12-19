@@ -74,7 +74,9 @@ sealed interface GroupMembershipError : Error {
 
     /**
      * Whose key package carries a signature key other than the one this device pinned for them, or
-     * whom the vault blocks, as for a creation, see [GroupCreationError.IdentityChanged].
+     * whom the vault blocks, as for a creation, see [GroupCreationError.IdentityChanged]. The key the
+     * package held is recorded for the user to verify from the contact's page, see
+     * [database.data.local.entity.ContactKeyChangeEntity], and the member added again then.
      */
     data class IdentityChanged(val userUuids: Set<String>) : GroupMembershipError
 

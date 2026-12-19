@@ -283,7 +283,7 @@ struct CatalogTests {
         #expect(string("%lld refused for a deleted account: %@", in: "en", 2, "Ada and Bob") == "Ada and Bob deleted their accounts")
         #expect(
             string("%lld not added for a changed safety number: %@", in: "en", 2, "Ada and Bob")
-                == "Your safety numbers with Ada and Bob have changed, so nobody was added"
+                == "Your safety numbers with Ada and Bob have changed, so nobody was added. Verify them from their contact pages, then add them again"
         )
     }
 
@@ -292,7 +292,7 @@ struct CatalogTests {
         #expect(string("%lld refused for a deleted account: %@", in: "fr", 2, "Ada et Bob") == "Ada et Bob ont supprimé leur compte")
         #expect(
             string("%lld refused for a changed safety number: %@", in: "fr", 1, "Ada")
-                == "Votre numéro de sécurité avec Ada a changé, le groupe n’a pas été créé"
+                == "Votre numéro de sécurité avec Ada a changé, le groupe n’a pas été créé. Vérifiez-le d’abord depuis sa fiche de contact"
         )
     }
 

@@ -112,6 +112,9 @@ class GroupMembershipChangerTest {
     /** Whose key package was asked for. */
     private val fetched = mutableListOf<String>()
 
+    /** The changed keys recorded for the user to verify from their contacts' pages, see [database.data.local.entity.ContactKeyChangeEntity]. */
+    private val keyChanges = mutableMapOf<String, ByteArray>()
+
     private val groups = mutableMapOf(
         GROUP to GroupEntity(
             uuid = GROUP,
@@ -317,6 +320,7 @@ class GroupMembershipChangerTest {
             syncs++
             onSync()
         },
+        recordContactKeyChange = { peerUuid, signatureKey -> keyChanges[peerUuid] = signatureKey },
     )
 
     init {
@@ -610,6 +614,7 @@ class GroupMembershipChangerTest {
         assertEquals(Result.Error(GroupMembershipError.IdentityChanged(userUuids = setOf(DAVE))), add(DAVE))
 
         assertTrue(fetched.isEmpty())
+        assertTrue(keyChanges.isEmpty())
     }
 
     @Test
@@ -621,9 +626,12 @@ class GroupMembershipChangerTest {
         assertNothingChanged()
     }
 
-    /** As a server handing over a key package of another identity for Dave would leave Alice. */
+    /**
+     * As a server handing over a key package of another identity for Dave would leave Alice, or his
+     * key having changed: the key it holds is recorded for her to verify from his page.
+     */
     @Test
-    fun `an identity that changed names the newcomer and builds nothing`() = runBlocking<Unit> {
+    fun `an identity that changed names the newcomer builds nothing and records the key`() = runBlocking<Unit> {
         val impostor = MlsClient(userUuid = DAVE, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
 
         keyPackages[DAVE] = Result.Success(keyPackageOf(impostor))
@@ -631,6 +639,8 @@ class GroupMembershipChangerTest {
         assertEquals(Result.Error(GroupMembershipError.IdentityChanged(userUuids = setOf(DAVE))), add(DAVE))
 
         assertNothingChanged()
+        assertEquals(setOf(DAVE), keyChanges.keys)
+        assertContentEquals(impostor.signaturePublicKey(), keyChanges.getValue(DAVE))
     }
 
     @Test

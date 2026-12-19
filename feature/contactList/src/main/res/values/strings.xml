@@ -79,11 +79,11 @@
     <string name="contact_verification_error_unknown">The safety number could not be shown</string>
 
     <!-- A key-change alert in the conversation with a contact, ContactDetailScreen and ContactKeyVerificationScreen -->
-    <string name="contact_key_change_notice">%1$s’s key changed in your conversation. Nothing they send is read until you verify it.</string>
-    <string name="contact_key_change_notice_unknown">This person’s key changed in your conversation. Nothing they send is read until you verify it.</string>
+    <string name="contact_key_change_notice">%1$s’s key changed. Nothing they send is read until you verify it.</string>
+    <string name="contact_key_change_notice_unknown">This person’s key changed. Nothing they send is read until you verify it.</string>
     <string name="contact_key_change_verify">Verify</string>
     <string name="contact_key_change_screen_title">Key change</string>
-    <string name="contact_key_change_explanation">%1$s’s phone used a key your phone doesn’t know in your conversation. Either their key really changed, or someone is passing their own key off as theirs.</string>
+    <string name="contact_key_change_explanation">%1$s’s phone uses a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs.</string>
     <string name="contact_key_change_block">Block %1$s</string>
     <string name="contact_key_change_block_confirmation">Your conversation with %1$s will be deleted, and they’ll be blocked on this phone. Your phone keeps trusting the key it had for them.</string>
 </resources>

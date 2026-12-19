@@ -1,22 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@’s key changed in your conversation. Nothing they send is read until you verify it." : {
+    "%@’s key changed. Nothing they send is read until you verify it." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La clé de %@ a changé dans votre conversation. Rien de ce que cette personne envoie n’est lu tant que vous ne l’avez pas vérifiée."
+            "value" : "La clé de %@ a changé. Rien de ce que cette personne envoie n’est lu tant que vous ne l’avez pas vérifiée."
           }
         }
       }
     },
-    "%@’s phone used a key your phone doesn’t know in your conversation. Either their key really changed, or someone is passing their own key off as theirs." : {
+    "%@’s phone uses a key your phone doesn’t know. Either their key really changed, or someone is passing their own key off as theirs." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le téléphone de %@ a utilisé dans votre conversation une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne."
+            "value" : "Le téléphone de %@ utilise une clé que votre téléphone ne connaît pas. Soit sa clé a vraiment changé, soit quelqu’un fait passer sa propre clé pour la sienne."
           }
         }
       }

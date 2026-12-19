@@ -50,8 +50,8 @@
         <item quantity="other">Impossible d’ajouter %1$s à un groupe pour le moment</item>
     </plurals>
     <plurals name="group_creation_error_identity_changed">
-        <item quantity="one" tools:ignore="ImpliedQuantity">Votre numéro de sécurité avec %1$s a changé, le groupe n’a pas été créé</item>
-        <item quantity="other">Vos numéros de sécurité avec %1$s ont changé, le groupe n’a pas été créé</item>
+        <item quantity="one" tools:ignore="ImpliedQuantity">Votre numéro de sécurité avec %1$s a changé, le groupe n’a pas été créé. Vérifiez-le d’abord depuis sa fiche de contact</item>
+        <item quantity="other">Vos numéros de sécurité avec %1$s ont changé, le groupe n’a pas été créé. Vérifiez-les d’abord depuis leurs fiches de contact</item>
     </plurals>
     <plurals name="group_creation_error_unreachable">
         <item quantity="one" tools:ignore="ImpliedQuantity">Impossible d’inviter %1$s pour le moment, réessayez plus tard</item>
@@ -88,8 +88,8 @@
         <item quantity="other">Impossible d’ajouter %1$s à un groupe pour le moment</item>
     </plurals>
     <plurals name="group_members_error_identity_changed">
-        <item quantity="one" tools:ignore="ImpliedQuantity">Votre numéro de sécurité avec %1$s a changé, aucun membre n’a été ajouté</item>
-        <item quantity="other">Vos numéros de sécurité avec %1$s ont changé, aucun membre n’a été ajouté</item>
+        <item quantity="one" tools:ignore="ImpliedQuantity">Votre numéro de sécurité avec %1$s a changé, aucun membre n’a été ajouté. Vérifiez-le depuis sa fiche de contact, puis ajoutez-le à nouveau</item>
+        <item quantity="other">Vos numéros de sécurité avec %1$s ont changé, aucun membre n’a été ajouté. Vérifiez-les depuis leurs fiches de contact, puis ajoutez-les à nouveau</item>
     </plurals>
     <plurals name="group_members_error_unreachable">
         <item quantity="one" tools:ignore="ImpliedQuantity">Impossible d’ajouter %1$s pour le moment, réessayez plus tard</item>

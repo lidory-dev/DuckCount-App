@@ -70,6 +70,7 @@ class LocalDataDaoTest {
 
         assertTrue("RejoinConfirmationEntity" in wiped.tables, "left behind: ${wiped.tables}")
         assertTrue("LockedOutGroupEntity" in wiped.tables, "left behind: ${wiped.tables}")
+        assertTrue("ContactKeyChangeEntity" in wiped.tables, "left behind: ${wiped.tables}")
     }
 
     /**
@@ -138,4 +139,5 @@ private class Wiped : LocalDataDao {
     override suspend fun deleteGroupKeyAlerts() { tables += "GroupKeyAlertEntity" }
     override suspend fun deleteChannelKeyAlerts() { tables += "ChannelKeyAlertEntity" }
     override suspend fun deleteLockedOutGroups() { tables += "LockedOutGroupEntity" }
+    override suspend fun deleteContactKeyChanges() { tables += "ContactKeyChangeEntity" }
 }

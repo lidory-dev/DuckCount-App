@@ -56,6 +56,7 @@ interface LocalDataDao {
         deleteGroupKeyAlerts()
         deleteChannelKeyAlerts()
         deleteLockedOutGroups()
+        deleteContactKeyChanges()
     }
 
     @Query("DELETE FROM UserEntity")
@@ -171,4 +172,7 @@ interface LocalDataDao {
 
     @Query("DELETE FROM LockedOutGroupEntity")
     suspend fun deleteLockedOutGroups()
+
+    @Query("DELETE FROM ContactKeyChangeEntity")
+    suspend fun deleteContactKeyChanges()
 }

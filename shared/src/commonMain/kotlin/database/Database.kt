@@ -33,6 +33,7 @@ import database.data.local.entity.BlockedUserEntity
 import database.data.local.entity.ChannelKeyAlertEntity
 import database.data.local.entity.ChangeFeedEntity
 import database.data.local.entity.ContactEntity
+import database.data.local.entity.ContactKeyChangeEntity
 import database.data.local.entity.ContactRequestEntity
 import database.data.local.entity.CurrencyEntity
 import database.data.local.entity.DeclinedGroupEntity
@@ -113,6 +114,7 @@ import org.koin.mp.KoinPlatform.getKoin
         GroupKeyAlertEntity::class,
         ChannelKeyAlertEntity::class,
         LockedOutGroupEntity::class,
+        ContactKeyChangeEntity::class,
     ],
     // What each version adds, the one before it being what a released build may still hold, see
     // `shared/schemas`: 2, `ContactEntity.unreadProfileUpdates` and `MemberProfileEntity.profileRevision`;
@@ -120,8 +122,8 @@ import org.koin.mp.KoinPlatform.getKoin
     // and `PendingMembershipChangeEntity.sentAt`; 5, `PendingChannelUpdateEntity`,
     // `DirectChannelEntity.leafRenewalDueAt` and `peerEpoch`, and `ContactRequestEntity.isFromLastResort`;
     // 6, `GroupKeyAlertEntity`, `ChannelKeyAlertEntity`, and `GroupKeyEntity.commitMessageUuid` and
-    // `isOwnCommit`; 7, `LockedOutGroupEntity`.
-    version = 7,
+    // `isOwnCommit`; 7, `LockedOutGroupEntity`; 8, `ContactKeyChangeEntity`.
+    version = 8,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -129,6 +131,7 @@ import org.koin.mp.KoinPlatform.getKoin
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 7, to = 8),
     ],
 )
 @ConstructedBy(AppDatabaseConstructor::class)

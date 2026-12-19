@@ -1076,6 +1076,7 @@ private object NoLocalData : LocalDataDao {
     override suspend fun deleteGroupKeyAlerts() = error("Not used here")
     override suspend fun deleteChannelKeyAlerts() = error("Not used here")
     override suspend fun deleteLockedOutGroups() = error("Not used here")
+    override suspend fun deleteContactKeyChanges() = error("Not used here")
     override suspend fun deleteGroupMemberSignatureKeys() = error("Not used here")
     override suspend fun deletePendingGroupCreations() = error("Not used here")
     override suspend fun deletePendingMembershipChanges() = error("Not used here")

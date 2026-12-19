@@ -139,6 +139,9 @@ class GroupCreatorTest {
             pending[pendingCreation.groupUuid] = pendingCreation
         }
 
+    /** The changed keys recorded for the user to verify from their contacts' pages, see [database.data.local.entity.ContactKeyChangeEntity]. */
+    private val keyChanges = mutableMapOf<String, ByteArray>()
+
     private val creator = GroupCreator(
         userUuid = { sessionUuid },
         restoreContacts = { Result.Success(Unit) },
@@ -156,6 +159,7 @@ class GroupCreatorTest {
         ownProfileKey = { aliceProfileKey },
         contactProfileKey = { contactProfileKeys[it] },
         learnedProfileKey = { learnedProfileKeys[it] },
+        recordContactKeyChange = { peerUuid, signatureKey -> keyChanges[peerUuid] = signatureKey },
     )
 
     init {
@@ -621,9 +625,12 @@ class GroupCreatorTest {
         assertNothingCreated()
     }
 
-    /** As a server handing over a key package of another identity for Bob would leave Alice. */
+    /**
+     * As a server handing over a key package of another identity for Bob would leave Alice, or his
+     * key having changed: the key it holds is recorded for her to verify from his page.
+     */
     @Test
-    fun `an identity that changed names the member and saves nothing`() = runBlocking<Unit> {
+    fun `an identity that changed names the member saves nothing and records the key`() = runBlocking<Unit> {
         val impostor = MlsClient(userUuid = BOB, secret = ByteArray(32) { 5 }, store = InMemoryMlsStore())
 
         keyPackages[BOB] = Result.Success(keyPackageOf(impostor))
@@ -631,6 +638,8 @@ class GroupCreatorTest {
         assertEquals(Result.Error(GroupCreationError.IdentityChanged(userUuids = setOf(BOB))), create())
 
         assertNothingCreated()
+        assertEquals(setOf(BOB), keyChanges.keys)
+        assertContentEquals(impostor.signaturePublicKey(), keyChanges.getValue(BOB))
     }
 
     /** No UUID derives from it, so there is none to seal the fields to. */
